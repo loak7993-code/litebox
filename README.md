@@ -7,6 +7,31 @@ over HTTP, and MCP.
 
 **Source:** https://github.com/loak7993-code/litebox
 
+## Install
+
+Prebuilt Linux x86_64 binaries are published on the
+[releases page](https://github.com/loak7993-code/litebox/releases):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/loak7993-code/litebox/main/scripts/install.sh | bash
+# installs to ~/.local/bin/litebox; set LITEBOX_BIN_DIR to change it
+```
+
+Or build/install from source with Rust 1.82+ (no third-party crates):
+
+```sh
+cargo install --git https://github.com/loak7993-code/litebox.git
+# or from a checkout:
+cargo build --release   # binary at target/release/litebox
+```
+
+Docker (multi-stage build, non-root runtime user, `LITEBOX_HOME=/data`):
+
+```sh
+docker build -t litebox .
+docker run --rm -p 127.0.0.1:7830:7830 -e LITEBOX_TOKEN=change-me litebox
+```
+
 LiteBox is not a full-system emulator. It does not boot an Android system
 image, and it does not run native `.so` libraries or graphics-heavy UI. It runs
 the DEX bytecode of real APKs against an emulated framework subset, which is
@@ -55,7 +80,7 @@ and lets a crash be replayed from a snapshot repeatedly.
 ## Quick start
 
 ```sh
-# build (Rust 1.75+, no other deps)
+# build (Rust 1.82+, no other deps)
 cargo build --release
 # binary: target/release/litebox
 
@@ -96,14 +121,25 @@ Every command above has been run successfully against the bundled smoke app.
 ## Building the smoke APK
 
 The repo bundles a tiny app used by the test suite. It is built with the real
-Android toolchain if you have an SDK:
+Android toolchain if you have an SDK (JDK 17+ required):
 
 ```sh
+# one-time: install cmdline-tools + platforms;android-35 + build-tools;35.0.0
+scripts/setup-android-sdk.sh
+
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
 examples/smoke/build.sh     # javac -> d8 -> aapt2 -> apksigner
 ```
 
-Without an SDK, the test suite skips the toolchain-built fixture and the dex
-parser cross-checks against any `.dex`/`.apk` you point it at.
+On non-x86_64 hosts `build.sh` runs the x86-64 SDK tools through `qemu-user`
+when `qemu-x86_64-static` and `libc6-amd64-cross` are installed; otherwise
+build the APK on an x86-64 machine or CI.
+
+Test discovery is portable: `LITEBOX_SMOKE_APK` overrides the APK path, and
+the default is `examples/smoke/build/smoke.apk` relative to the repository.
+If the APK is missing, the smoke tests print a `SKIP` line and pass without
+running the toolchain fixture. Set `LITEBOX_REQUIRE_SMOKE_APK=1` to make a
+missing APK a hard failure (CI does this).
 
 ## Driving real Android (adb passthrough)
 
@@ -141,20 +177,44 @@ curl -s localhost:7830/rpc -d '{"jsonrpc":"2.0","id":3,"method":"adb.screencap",
 |---|---|---|
 | `LITEBOX_HOME` | Data directory (packages, snapshots) | `~/.litebox` |
 | `LITEBOX_SEED` | Deterministic RNG seed | fixed |
+| `LITEBOX_TOKEN` | Require auth on every HTTP/WS/MCP route | unset (open) |
+| `LITEBOX_MAX_BODY_BYTES` | Max HTTP request body | 8 MiB |
+| `LITEBOX_MAX_CONNECTIONS` | Max concurrent HTTP connections | 128 |
 | `--addr HOST:PORT` | HTTP listener for `serve` | `127.0.0.1:7830` |
+| `LITEBOX_SMOKE_APK` | Smoke APK path for tests | repo-relative build output |
+| `LITEBOX_REQUIRE_SMOKE_APK` | Fail tests when the smoke APK is missing | unset |
 | `pause_on` (config file) | `exception` / `exception_and_unsupported` | `exception` |
 | `heap_budget_bytes` | GC trigger threshold | 256 MiB |
 | `surface_width/height` | Framebuffer size | 720x1280 |
 
-## Auth (for public exposure)
+## Security & auth (for public exposure)
 
-Set `LITEBOX_TOKEN` before `serve` and every route (RPC, MCP, WebSocket
-events) requires `Authorization: Bearer <token>` or `X-Litebox-Token` —
-verified from the public internet: 401 without, 200 with. Unset = open, for
-local use. The flag also supports `--addr 0.0.0.0:7830` for public binds.
-Plaintext HTTP caveat: run behind a tunnel (cloudflared) for TLS — account-less
-quick tunnels returned edge-404s from this host's IP range during testing, so
-a named tunnel on your own Cloudflare account is the TLS path.
+The control plane exposes powerful tools: `pm.install` and snapshot/screenshot
+paths read or write files on the host, and `adb.*` can drive attached
+devices. Treat a LiteBox server as a privileged automation endpoint.
+
+- **Default bind is loopback** (`127.0.0.1:7830`). Keep it there unless you
+  need remote access.
+- **Set `LITEBOX_TOKEN`** before `serve`. Every route — `/rpc`, `/mcp`,
+  `/status`, `/tools`, and the `/events` WebSocket — then requires
+  `Authorization: Bearer <token>` or `X-Litebox-Token: <token>`. Browser
+  WebSocket clients that cannot set headers may pass `?token=<token>` on
+  `/events` only. Tokens are compared in constant time.
+- **TLS**: LiteBox speaks plaintext HTTP. For anything beyond localhost, put
+  it behind a TLS-terminating reverse proxy or tunnel (Cloudflare named
+  tunnel, Caddy, nginx) and bind the listener to localhost or a private
+  network.
+- **Limits**: request headers are capped at 64 KiB and 128 headers, bodies at
+  8 MiB (`LITEBOX_MAX_BODY_BYTES`), concurrent connections at 128
+  (`LITEBOX_MAX_CONNECTIONS`), and reads/writes time out after 30 s. Oversized
+  or malformed requests get structured JSON errors (400/401/404/405/408/413/
+  426/431), not panics. Duplicate conflicting `Content-Length` and
+  non-identity `Transfer-Encoding` are rejected.
+- **Parsers**: ZIP, DEFLATE, DEX, AXML, JSON, snapshots and decoded bytecode
+  are bounds-checked and allocation-capped; decoded instructions are validated
+  against `registers_size` before execution.
+
+See [SECURITY.md](SECURITY.md) for the trust model and how to report issues.
 
 ## Operations & RAM profile
 
@@ -224,11 +284,23 @@ Design notes:
 
 ## Tests
 
-`cargo test` runs 50 tests across 17 suites: JSON/ZIP/DEX round-trips (cross-
-checked against Google's `dexdump` and Python's `zlib`), kernel primitives,
-interpreter execution of toolchain-built bytecode (recursion, wide ops,
-interfaces, exceptions, activity lifecycle, framebuffer pixels), and snapshot
-round-trips into fresh machines.
+`cargo test --release --workspace` runs 60 tests: JSON/ZIP/DEX round-trips
+(cross-checked against Google's `dexdump` and Python's `zlib`), malformed-input
+parser tests, kernel primitives, interpreter execution of toolchain-built
+bytecode (recursion, wide ops, interfaces, exceptions, activity lifecycle,
+framebuffer pixels), snapshot round-trips into fresh machines, and HTTP/MCP
+integration tests covering auth, limits, WebSocket upgrades and error
+responses.
+
+```sh
+scripts/setup-android-sdk.sh && examples/smoke/build.sh
+LITEBOX_REQUIRE_SMOKE_APK=1 cargo test --release --workspace
+```
+
+Without the smoke APK the smoke tests skip with an explanation; everything
+else still runs. `cargo fmt --all -- --check` and
+`cargo clippy --workspace --all-targets -- -D warnings` are kept clean and run
+in CI.
 
 Benchmark: `cargo run -p litebox-android --example bench-vm` — measured on
 this machine: 18.1M instructions/s (recursion-heavy), 5.2M/s (array-heavy),
@@ -245,6 +317,11 @@ release build.
 - Regexp-dependent `String.match`/`String.replaceAll` are not implemented
   (literal `replace` is).
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for build, test, and release steps.
+The project stays dependency-free: new runtime behavior belongs in-tree.
+
 ## License
 
-MIT. See `LICENSE` and `CHANGELOG.md`.
+MIT. See `LICENSE`, [CHANGELOG.md](CHANGELOG.md), and [SECURITY.md](SECURITY.md).

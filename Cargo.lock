@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "litebox-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "litebox-android",
  "litebox-core",
@@ -16,7 +16,7 @@ dependencies = [
 
 [[package]]
 name = "litebox-android"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "litebox-core",
  "litebox-dalvik",
@@ -27,14 +27,14 @@ dependencies = [
 
 [[package]]
 name = "litebox-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "litebox-json",
 ]
 
 [[package]]
 name = "litebox-dalvik"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "litebox-core",
  "litebox-dex",
@@ -44,7 +44,7 @@ dependencies = [
 
 [[package]]
 name = "litebox-dex"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "litebox-json",
  "litebox-zip",
@@ -52,11 +52,11 @@ dependencies = [
 
 [[package]]
 name = "litebox-json"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "litebox-zip"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "litebox-json",
 ]
