@@ -1,8 +1,12 @@
 //! ZIP archive reader/writer. No dependencies, no compression beyond what
 //! `inflate` provides. APKs are plain ZIPs with deflate entries.
+//!
+//! The reader treats archive bytes as untrusted: all offsets/sizes are
+//! checked for overflow and range, entry output is bounded, and malformed
+//! archives produce `ZipError` rather than panicking.
 
 use crate::crc32::crc32;
-use crate::inflate::inflate;
+use crate::inflate::inflate_bounded;
 use std::collections::HashMap;
 
 const SIG_LOCAL: u32 = 0x0403_4b50;
@@ -13,6 +17,10 @@ const SIG_LOC64: u32 = 0x0706_4b50;
 
 const METHOD_STORED: u16 = 0;
 const METHOD_DEFLATE: u16 = 8;
+
+/// Upper bound on a single decompressed entry, to keep crafted archives from
+/// exhausting memory through declared sizes or deflate bombs.
+const MAX_ENTRY_BYTES: usize = 512 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct ZipEntry {
@@ -49,14 +57,22 @@ impl From<crate::inflate::InflateError> for ZipError {
     }
 }
 
-fn rd_u16(b: &[u8], off: usize) -> u16 {
-    u16::from_le_bytes([b[off], b[off + 1]])
+fn rd_u16(b: &[u8], off: usize) -> Option<u16> {
+    let end = off.checked_add(2)?;
+    let s = b.get(off..end)?;
+    Some(u16::from_le_bytes([s[0], s[1]]))
 }
-fn rd_u32(b: &[u8], off: usize) -> u32 {
-    u32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]])
+fn rd_u32(b: &[u8], off: usize) -> Option<u32> {
+    let end = off.checked_add(4)?;
+    let s = b.get(off..end)?;
+    Some(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
 }
-fn rd_u64le(b: &[u8], off: usize) -> u64 {
-    u64::from_le_bytes(b[off..off + 8].try_into().unwrap())
+fn rd_u64le(b: &[u8], off: usize) -> Option<u64> {
+    let end = off.checked_add(8)?;
+    let s = b.get(off..end)?;
+    Some(u64::from_le_bytes([
+        s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
+    ]))
 }
 
 pub struct ZipArchive<'a> {
@@ -70,62 +86,124 @@ impl<'a> ZipArchive<'a> {
         let eocd = find_eocd(data).ok_or_else(|| {
             ZipError::Corrupt("end of central directory not found (not a zip?)".into())
         })?;
-        let mut total_entries = rd_u16(data, eocd + 10) as u64;
-        let mut cd_offset = rd_u32(data, eocd + 16) as u64;
+        let mut total_entries = rd_u16(data, eocd + 10)
+            .ok_or_else(|| ZipError::Corrupt("truncated end of central directory".into()))?
+            as u64;
+        let mut cd_offset = rd_u32(data, eocd + 16)
+            .ok_or_else(|| ZipError::Corrupt("truncated end of central directory".into()))?
+            as u64;
         // ZIP64: EOCD may claim 0xFFFF / 0xFFFFFFFF
         if total_entries == 0xFFFF || cd_offset == 0xFFFF_FFFF {
             // find ZIP64 EOCD locator: signature right before EOCD (20 bytes)
-            if eocd >= 20 && rd_u32(data, eocd - 20) == SIG_LOC64 {
-                let eocd64_off = rd_u64le(data, eocd - 20 + 8) as usize;
-                if eocd64_off + 56 <= data.len() && rd_u32(data, eocd64_off) == SIG_EOCD64 {
-                    total_entries = rd_u64le(data, eocd64_off + 32);
-                    cd_offset = rd_u64le(data, eocd64_off + 48);
+            if eocd >= 20 && rd_u32(data, eocd - 20) == Some(SIG_LOC64) {
+                let eocd64_off = rd_u64le(data, eocd - 12).and_then(|v| usize::try_from(v).ok());
+                if let Some(eocd64_off) = eocd64_off {
+                    if eocd64_off
+                        .checked_add(56)
+                        .is_some_and(|end| end <= data.len())
+                        && rd_u32(data, eocd64_off) == Some(SIG_EOCD64)
+                    {
+                        total_entries = rd_u64le(data, eocd64_off + 32)
+                            .ok_or_else(|| ZipError::Corrupt("truncated zip64 EOCD".into()))?;
+                        cd_offset = rd_u64le(data, eocd64_off + 48)
+                            .ok_or_else(|| ZipError::Corrupt("truncated zip64 EOCD".into()))?;
+                    }
                 }
             }
         }
-        if cd_offset as usize > data.len() {
-            return Err(ZipError::Corrupt("central directory offset out of range".into()));
+        let mut p = usize::try_from(cd_offset)
+            .map_err(|_| ZipError::Corrupt("central directory offset out of range".into()))?;
+        if p > data.len() {
+            return Err(ZipError::Corrupt(
+                "central directory offset out of range".into(),
+            ));
         }
-        let mut entries = Vec::new();
+        let count = usize::try_from(total_entries)
+            .map_err(|_| ZipError::Corrupt("entry count out of range".into()))?;
+        let mut entries = Vec::with_capacity(count.min(1024));
         let mut by_name = HashMap::new();
-        let mut p = cd_offset as usize;
-        for i in 0..total_entries as usize {
-            if p + 46 > data.len() || rd_u32(data, p) != SIG_CENTRAL {
+        for i in 0..count {
+            let p46 = p
+                .checked_add(46)
+                .ok_or_else(|| ZipError::Corrupt("central directory offset overflow".into()))?;
+            if p46 > data.len() || rd_u32(data, p) != Some(SIG_CENTRAL) {
                 return Err(ZipError::Corrupt("bad central directory entry".into()));
             }
-            let method = rd_u16(data, p + 10);
-            let crc = rd_u32(data, p + 16);
-            let mut csize = rd_u32(data, p + 20) as u64;
-            let mut usize_ = rd_u32(data, p + 24) as u64;
-            let mut lho = rd_u32(data, p + 42) as u64;
-            let name_len = rd_u16(data, p + 28) as usize;
-            let extra_len = rd_u16(data, p + 30) as usize;
-            let comment_len = rd_u16(data, p + 32) as usize;
-            if p + 46 + name_len + extra_len + comment_len > data.len() {
+            let method = rd_u16(data, p + 10)
+                .ok_or_else(|| ZipError::Corrupt("truncated central directory".into()))?;
+            let crc = rd_u32(data, p + 16)
+                .ok_or_else(|| ZipError::Corrupt("truncated central directory".into()))?;
+            let mut csize = rd_u32(data, p + 20)
+                .ok_or_else(|| ZipError::Corrupt("truncated central directory".into()))?
+                as u64;
+            let mut usize_ = rd_u32(data, p + 24)
+                .ok_or_else(|| ZipError::Corrupt("truncated central directory".into()))?
+                as u64;
+            let mut lho = rd_u32(data, p + 42)
+                .ok_or_else(|| ZipError::Corrupt("truncated central directory".into()))?
+                as u64;
+            let name_len = rd_u16(data, p + 28)
+                .ok_or_else(|| ZipError::Corrupt("truncated central directory".into()))?
+                as usize;
+            let extra_len = rd_u16(data, p + 30)
+                .ok_or_else(|| ZipError::Corrupt("truncated central directory".into()))?
+                as usize;
+            let comment_len = rd_u16(data, p + 32)
+                .ok_or_else(|| ZipError::Corrupt("truncated central directory".into()))?
+                as usize;
+            let name_end = p46
+                .checked_add(name_len)
+                .ok_or_else(|| ZipError::Corrupt("central directory size overflow".into()))?;
+            let extra_end = name_end
+                .checked_add(extra_len)
+                .ok_or_else(|| ZipError::Corrupt("central directory size overflow".into()))?;
+            let comment_end = extra_end
+                .checked_add(comment_len)
+                .ok_or_else(|| ZipError::Corrupt("central directory size overflow".into()))?;
+            if comment_end > data.len() {
                 return Err(ZipError::Corrupt("truncated central directory".into()));
             }
-            let name = String::from_utf8_lossy(&data[p + 46..p + 46 + name_len]).into_owned();
+            let name = String::from_utf8_lossy(&data[p46..name_end]).into_owned();
             // ZIP64 extra field (id 0x0001)
-            let mut q = p + 46 + name_len;
-            let extra_end = q + extra_len;
-            while q + 4 <= extra_end.min(data.len()) {
-                let fid = rd_u16(data, q);
-                let fsz = rd_u16(data, q + 2) as usize;
-                let mut fq = q + 4;
+            let mut q = name_end;
+            while q.checked_add(4).is_some_and(|end| end <= extra_end) {
+                let fid = rd_u16(data, q).unwrap_or(0);
+                let fsz = rd_u16(data, q + 2).unwrap_or(0) as usize;
+                let fq = q + 4;
+                let field_end = match fq.checked_add(fsz) {
+                    Some(end) if end <= extra_end => end,
+                    _ => return Err(ZipError::Corrupt("bad extra field length".into())),
+                };
                 if fid == 0x0001 {
-                    if usize_ == 0xFFFF_FFFF && fq + 8 <= q + 4 + fsz {
-                        usize_ = rd_u64le(data, fq);
-                        fq += 8;
+                    let mut fp = fq;
+                    if usize_ == 0xFFFF_FFFF {
+                        if fp.checked_add(8).is_some_and(|end| end <= field_end) {
+                            usize_ = rd_u64le(data, fp)
+                                .ok_or_else(|| ZipError::Corrupt("bad zip64 field".into()))?;
+                            fp += 8;
+                        } else {
+                            return Err(ZipError::Corrupt("truncated zip64 extra field".into()));
+                        }
                     }
-                    if csize == 0xFFFF_FFFF && fq + 8 <= q + 4 + fsz {
-                        csize = rd_u64le(data, fq);
-                        fq += 8;
+                    if csize == 0xFFFF_FFFF {
+                        if fp.checked_add(8).is_some_and(|end| end <= field_end) {
+                            csize = rd_u64le(data, fp)
+                                .ok_or_else(|| ZipError::Corrupt("bad zip64 field".into()))?;
+                            fp += 8;
+                        } else {
+                            return Err(ZipError::Corrupt("truncated zip64 extra field".into()));
+                        }
                     }
-                    if lho == 0xFFFF_FFFF && fq + 8 <= q + 4 + fsz {
-                        lho = rd_u64le(data, fq);
+                    if lho == 0xFFFF_FFFF {
+                        if fp.checked_add(8).is_some_and(|end| end <= field_end) {
+                            lho = rd_u64le(data, fp)
+                                .ok_or_else(|| ZipError::Corrupt("bad zip64 field".into()))?;
+                        } else {
+                            return Err(ZipError::Corrupt("truncated zip64 extra field".into()));
+                        }
                     }
                 }
-                q += 4 + fsz;
+                q = field_end;
             }
             let is_dir = name.ends_with('/');
             if method != METHOD_STORED && method != METHOD_DEFLATE && !is_dir {
@@ -143,9 +221,13 @@ impl<'a> ZipArchive<'a> {
                 local_header_offset: lho,
                 is_dir,
             });
-            p += 46 + name_len + extra_len + comment_len;
+            p = comment_end;
         }
-        Ok(ZipArchive { data, entries, by_name })
+        Ok(ZipArchive {
+            data,
+            entries,
+            by_name,
+        })
     }
 
     pub fn entries(&self) -> &[ZipEntry] {
@@ -179,31 +261,60 @@ impl<'a> ZipArchive<'a> {
     }
 
     fn read_at(&self, idx: usize) -> Result<Vec<u8>, ZipError> {
-        let e = &self.entries[idx];
+        let e = self
+            .entries
+            .get(idx)
+            .ok_or_else(|| ZipError::NotFound(format!("index {idx}")))?;
         if e.is_dir {
             return Ok(Vec::new());
         }
-        let lho = e.local_header_offset as usize;
-        if lho + 30 > self.data.len() || rd_u32(self.data, lho) != SIG_LOCAL {
-            return Err(ZipError::Corrupt(format!("bad local header for {}", e.name)));
+        let lho = usize::try_from(e.local_header_offset).map_err(|_| {
+            ZipError::Corrupt(format!("local header offset out of range for {}", e.name))
+        })?;
+        let lho_end = lho.checked_add(30).ok_or_else(|| {
+            ZipError::Corrupt(format!("local header offset overflow for {}", e.name))
+        })?;
+        if lho_end > self.data.len() || rd_u32(self.data, lho) != Some(SIG_LOCAL) {
+            return Err(ZipError::Corrupt(format!(
+                "bad local header for {}",
+                e.name
+            )));
         }
-        let name_len = rd_u16(self.data, lho + 26) as usize;
-        let extra_len = rd_u16(self.data, lho + 28) as usize;
-        let data_start = lho + 30 + name_len + extra_len;
-        let csize = e.compressed_size as usize;
-        if data_start + csize > self.data.len() {
+        let name_len = rd_u16(self.data, lho + 26)
+            .ok_or_else(|| ZipError::Corrupt(format!("bad local header for {}", e.name)))?
+            as usize;
+        let extra_len = rd_u16(self.data, lho + 28)
+            .ok_or_else(|| ZipError::Corrupt(format!("bad local header for {}", e.name)))?
+            as usize;
+        let data_start = lho_end
+            .checked_add(name_len)
+            .and_then(|v| v.checked_add(extra_len))
+            .ok_or_else(|| {
+                ZipError::Corrupt(format!("local header size overflow for {}", e.name))
+            })?;
+        let csize = usize::try_from(e.compressed_size).map_err(|_| {
+            ZipError::Corrupt(format!("compressed size out of range for {}", e.name))
+        })?;
+        let data_end = data_start
+            .checked_add(csize)
+            .ok_or_else(|| ZipError::Corrupt(format!("entry size overflow for {}", e.name)))?;
+        if data_end > self.data.len() {
             return Err(ZipError::Corrupt(format!("truncated data for {}", e.name)));
         }
-        let raw = &self.data[data_start..data_start + csize];
+        let expected = usize::try_from(e.uncompressed_size).map_err(|_| {
+            ZipError::Corrupt(format!("uncompressed size out of range for {}", e.name))
+        })?;
+        if expected > MAX_ENTRY_BYTES {
+            return Err(ZipError::Unsupported(format!(
+                "entry {}: uncompressed size {expected} exceeds limit",
+                e.name
+            )));
+        }
+        let raw = &self.data[data_start..data_end];
         let out = match e.method {
             METHOD_STORED => raw.to_vec(),
-            METHOD_DEFLATE => inflate(raw, e.uncompressed_size as usize)?.0,
-            m => {
-                return Err(ZipError::Unsupported(format!(
-                    "method {m} for {}",
-                    e.name
-                )))
-            }
+            METHOD_DEFLATE => inflate_bounded(raw, expected, expected)?.0,
+            m => return Err(ZipError::Unsupported(format!("method {m} for {}", e.name))),
         };
         if out.len() as u64 != e.uncompressed_size {
             return Err(ZipError::Corrupt(format!(
@@ -228,36 +339,26 @@ fn find_eocd(data: &[u8]) -> Option<usize> {
     if data.len() < 22 {
         return None;
     }
-    let max_scan = data.len().saturating_sub(22).min(22 + 65_535);
+    // The EOCD record is at least 22 bytes and its comment is at most 64 KiB.
+    let min = data.len().saturating_sub(22 + 65_535);
+    let mut fallback = None;
     let mut i = data.len() - 22;
     loop {
-        if rd_u32(data, i) == SIG_EOCD {
-            let comment_len = rd_u16(data, i + 20) as usize;
+        if rd_u32(data, i) == Some(SIG_EOCD) {
+            let comment_len = rd_u16(data, i + 20).unwrap_or(0) as usize;
             if i + 22 + comment_len == data.len() {
                 return Some(i);
             }
+            if fallback.is_none() {
+                fallback = Some(i);
+            }
         }
-        if i == data.len() - max_scan || max_scan == data.len() - 22 && false {
-            // comment may be shorter than max scan; keep scanning to the first match
-        }
-        if i == 0 {
-            return None;
-        }
-        i -= 1;
-        if data.len() - i > max_scan && rd_u32(data, i + 1) != SIG_EOCD {
-            // we have scanned beyond max_scan without a full-comment match
+        if i == min {
             break;
         }
+        i -= 1;
     }
-    // fallback: accept first EOCD with sane comment length even if trailing bytes exist
-    let mut j = data.len() - 22;
-    while j + 1 > data.len() - max_scan {
-        if rd_u32(data, j) == SIG_EOCD {
-            return Some(j);
-        }
-        j -= 1;
-    }
-    None
+    fallback
 }
 
 /// Writes ZIP archives with STORED entries (no compression). Enough for APKs
@@ -277,7 +378,12 @@ impl Default for ZipWriter {
 
 impl ZipWriter {
     pub fn new() -> Self {
-        ZipWriter { out: Vec::new(), central: Vec::new(), count: 0, offsets: Vec::new() }
+        ZipWriter {
+            out: Vec::new(),
+            central: Vec::new(),
+            count: 0,
+            offsets: Vec::new(),
+        }
     }
 
     pub fn add(&mut self, name: &str, data: &[u8]) {
@@ -291,9 +397,12 @@ impl ZipWriter {
         self.out.extend_from_slice(&[0, 0]); // time
         self.out.extend_from_slice(&[0x21, 0]); // date 1980-01-01
         self.out.extend_from_slice(&crc.to_le_bytes());
-        self.out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        self.out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        self.out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        self.out
+            .extend_from_slice(&(data.len() as u32).to_le_bytes());
+        self.out
+            .extend_from_slice(&(data.len() as u32).to_le_bytes());
+        self.out
+            .extend_from_slice(&(name.len() as u16).to_le_bytes());
         self.out.extend_from_slice(&0u16.to_le_bytes()); // extra len
         self.out.extend_from_slice(name.as_bytes());
         self.out.extend_from_slice(data);
@@ -306,15 +415,19 @@ impl ZipWriter {
         self.central.extend_from_slice(&METHOD_STORED.to_le_bytes());
         self.central.extend_from_slice(&[0, 0, 0x21, 0]); // time+date
         self.central.extend_from_slice(&crc.to_le_bytes());
-        self.central.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        self.central.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        self.central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        self.central
+            .extend_from_slice(&(data.len() as u32).to_le_bytes());
+        self.central
+            .extend_from_slice(&(data.len() as u32).to_le_bytes());
+        self.central
+            .extend_from_slice(&(name.len() as u16).to_le_bytes());
         self.central.extend_from_slice(&0u16.to_le_bytes()); // extra
         self.central.extend_from_slice(&0u16.to_le_bytes()); // comment
         self.central.extend_from_slice(&0u16.to_le_bytes()); // disk start
         self.central.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
         self.central.extend_from_slice(&0u32.to_le_bytes()); // external attrs
-        self.central.extend_from_slice(&self.offsets[self.count as usize].to_le_bytes());
+        self.central
+            .extend_from_slice(&self.offsets[self.count as usize].to_le_bytes());
         self.central.extend_from_slice(name.as_bytes());
         self.count += 1;
     }
@@ -347,21 +460,38 @@ mod tests {
         w.add("res/x.txt", b"resource");
         let zip = w.finish();
         let ar = ZipArchive::open(&zip).unwrap();
-        assert_eq!(ar.entry_names(), vec!["AndroidManifest.xml", "classes.dex", "res/x.txt"]);
+        assert_eq!(
+            ar.entry_names(),
+            vec!["AndroidManifest.xml", "classes.dex", "res/x.txt"]
+        );
         assert_eq!(ar.read("res/x.txt").unwrap(), b"resource");
         assert_eq!(ar.read("classes.dex").unwrap(), vec![0xABu8; 50_000]);
         assert!(matches!(ar.read("missing"), Err(ZipError::NotFound(_))));
     }
 
+    fn smoke_apk() -> Option<std::path::PathBuf> {
+        let candidates = [
+            std::env::var_os("LITEBOX_SMOKE_APK").map(std::path::PathBuf::from),
+            Some(
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../examples/smoke/build/smoke.apk"),
+            ),
+        ];
+        candidates.into_iter().flatten().find(|p| p.is_file())
+    }
+
     #[test]
     fn reads_real_apk_on_disk() {
-        let path = "/root/genex-tui/android/build/genex-chat.apk";
-        if !std::path::Path::new(path).exists() {
+        let Some(path) = smoke_apk() else {
+            eprintln!("SKIP: smoke APK not built (examples/smoke/build.sh)");
             return;
-        }
-        let data = std::fs::read(path).unwrap();
+        };
+        let data = std::fs::read(&path).unwrap();
         let ar = ZipArchive::open(&data).unwrap();
-        assert!(ar.find("classes.dex").is_some(), "real apk must have classes.dex");
+        assert!(
+            ar.find("classes.dex").is_some(),
+            "real apk must have classes.dex"
+        );
         assert!(ar.find("AndroidManifest.xml").is_some());
         let dex = ar.read("classes.dex").unwrap();
         assert_eq!(&dex[..3], b"dex");
@@ -372,8 +502,70 @@ mod tests {
         // stored deflate block of 5 bytes wrapped manually
         let mut raw = vec![0x01, 0x05, 0x00, 0xFA, 0xFF];
         raw.extend_from_slice(b"12345");
-        let (out, consumed) = inflate(&raw, 5).unwrap();
+        let (out, consumed) = crate::inflate::inflate(&raw, 5).unwrap();
         assert_eq!(out, b"12345");
         assert_eq!(consumed, raw.len());
+    }
+
+    #[test]
+    fn malformed_archives_do_not_panic() {
+        let mut w = ZipWriter::new();
+        w.add("a.txt", b"hello world");
+        w.add("b.bin", &[7u8; 4096]);
+        let good = w.finish();
+        // Every prefix of a valid archive must fail cleanly or open cleanly.
+        for len in 0..good.len() {
+            if let Ok(ar) = ZipArchive::open(&good[..len]) {
+                for e in ar.entries() {
+                    let _ = ar.read(&e.name);
+                }
+            }
+        }
+        // Corrupt every byte of the central directory / EOCD region.
+        for idx in 0..good.len() {
+            let mut copy = good.clone();
+            copy[idx] = copy[idx].wrapping_add(0x5A);
+            if let Ok(ar) = ZipArchive::open(&copy) {
+                for e in ar.entries() {
+                    let _ = ar.read(&e.name);
+                }
+            }
+        }
+        // Deterministic random fuzz with embedded ZIP signatures.
+        let sigs: [&[u8]; 4] = [
+            &SIG_LOCAL.to_le_bytes(),
+            &SIG_CENTRAL.to_le_bytes(),
+            &SIG_EOCD.to_le_bytes(),
+            &SIG_EOCD64.to_le_bytes(),
+        ];
+        let mut state = 0xDEAD_BEEFu32;
+        for iter in 0..3000 {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            let len = (state as usize) % 400;
+            let mut buf = vec![0u8; len];
+            for b in &mut buf {
+                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                *b = (state >> 16) as u8;
+            }
+            if len >= 8 && iter % 2 == 0 {
+                let sig = sigs[iter % sigs.len()];
+                let at = (state as usize) % (len - sig.len() + 1);
+                buf[at..at + sig.len()].copy_from_slice(sig);
+            }
+            if let Ok(ar) = ZipArchive::open(&buf) {
+                for e in ar.entries() {
+                    let _ = ar.read(&e.name);
+                }
+            }
+        }
+        // Huge declared sizes / offsets must be rejected, not allocated.
+        let mut bad = good.clone();
+        let eocd = find_eocd(&bad).unwrap();
+        bad[eocd + 16..eocd + 20].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
+        assert!(ZipArchive::open(&bad).is_err());
+        let mut bad = good.clone();
+        let eocd = find_eocd(&bad).unwrap();
+        bad[eocd + 10..eocd + 12].copy_from_slice(&0xFFFFu16.to_le_bytes());
+        let _ = ZipArchive::open(&bad);
     }
 }

@@ -7,7 +7,7 @@
 
 use crate::classes::Registry;
 use crate::decode_types::{
-    CatchEntry, Cond, CmpOp, ConvOp, FieldRef, FillPayload, Ins, MathOp, MethodCode, MethodRef,
+    CatchEntry, CmpOp, Cond, ConvOp, FieldRef, FillPayload, Ins, MathOp, MethodCode, MethodRef,
     SwitchKind, SwitchTable,
 };
 use litebox_dex::Dex;
@@ -42,7 +42,7 @@ pub fn decode_method(
         if op == 0x00 && (raw[i] >> 8) != 0 {
             let ident = raw[i];
             let skip = match ident {
-                0x0100 => 4 + 2 * (raw.get(i + 1).copied().unwrap_or(0) as usize),  // packed: size, first(2), targets
+                0x0100 => 4 + 2 * (raw.get(i + 1).copied().unwrap_or(0) as usize), // packed: size, first(2), targets
                 0x0200 => {
                     let size = raw.get(i + 1).copied().unwrap_or(0) as usize;
                     2 + 4 * size
@@ -74,7 +74,10 @@ pub fn decode_method(
         macro_rules! branch {
             ($off:expr) => {{
                 insns.push(Ins::Goto { target: 0 });
-                patches.push(Patch { ins: insns.len() - 1, target_unit: i as i64 + $off as i64 });
+                patches.push(Patch {
+                    ins: insns.len() - 1,
+                    target_unit: i as i64 + $off as i64,
+                });
                 $off
             }};
         }
@@ -89,11 +92,17 @@ pub fn decode_method(
                 i += 1;
             }
             0x02 => {
-                insns.push(Ins::Move { dst: aa, src: (word1 & 0xFF) as u8 });
+                insns.push(Ins::Move {
+                    dst: aa,
+                    src: (word1 & 0xFF) as u8,
+                });
                 i += 2;
             }
             0x03 => {
-                insns.push(Ins::Move { dst: word1 as u8, src: word2 as u8 });
+                insns.push(Ins::Move {
+                    dst: word1 as u8,
+                    src: word2 as u8,
+                });
                 i += 3;
             }
             0x04 => {
@@ -101,11 +110,17 @@ pub fn decode_method(
                 i += 1;
             }
             0x05 => {
-                insns.push(Ins::MoveWide { dst: aa, src: (word1 & 0xFF) as u8 });
+                insns.push(Ins::MoveWide {
+                    dst: aa,
+                    src: (word1 & 0xFF) as u8,
+                });
                 i += 2;
             }
             0x06 => {
-                insns.push(Ins::MoveWide { dst: word1 as u8, src: word2 as u8 });
+                insns.push(Ins::MoveWide {
+                    dst: word1 as u8,
+                    src: word2 as u8,
+                });
                 i += 3;
             }
             0x07 => {
@@ -113,23 +128,38 @@ pub fn decode_method(
                 i += 1;
             }
             0x08 => {
-                insns.push(Ins::MoveObj { dst: aa, src: (word1 & 0xFF) as u8 });
+                insns.push(Ins::MoveObj {
+                    dst: aa,
+                    src: (word1 & 0xFF) as u8,
+                });
                 i += 2;
             }
             0x09 => {
-                insns.push(Ins::MoveObj { dst: word1 as u8, src: word2 as u8 });
+                insns.push(Ins::MoveObj {
+                    dst: word1 as u8,
+                    src: word2 as u8,
+                });
                 i += 3;
             }
             0x0a => {
-                insns.push(Ins::MoveResult { dst: aa, wide: false });
+                insns.push(Ins::MoveResult {
+                    dst: aa,
+                    wide: false,
+                });
                 i += 1;
             }
             0x0b => {
-                insns.push(Ins::MoveResult { dst: aa, wide: true });
+                insns.push(Ins::MoveResult {
+                    dst: aa,
+                    wide: true,
+                });
                 i += 1;
             }
             0x0c => {
-                insns.push(Ins::MoveResult { dst: aa, wide: false });
+                insns.push(Ins::MoveResult {
+                    dst: aa,
+                    wide: false,
+                });
                 i += 1;
             }
             0x0d => {
@@ -156,21 +186,33 @@ pub fn decode_method(
             0x14 => {
                 let lo = word1 as u32 as i64;
                 let hiw = word2 as u32 as i64;
-                insns.push(Ins::ConstI32 { dst: aa, v: ((hiw << 16) | (lo & 0xFFFF)) as i32 });
+                insns.push(Ins::ConstI32 {
+                    dst: aa,
+                    v: ((hiw << 16) | (lo & 0xFFFF)) as i32,
+                });
                 i += 3;
             }
             0x15 => {
-                insns.push(Ins::ConstI32 { dst: aa, v: (word1 as i16 as i32) << 16 });
+                insns.push(Ins::ConstI32 {
+                    dst: aa,
+                    v: (word1 as i16 as i32) << 16,
+                });
                 i += 2;
             }
             0x16 => {
-                insns.push(Ins::ConstI64 { dst: aa, v: s16 as i64 });
+                insns.push(Ins::ConstI64 {
+                    dst: aa,
+                    v: s16 as i64,
+                });
                 i += 2;
             }
             0x17 => {
                 let lo = word1 as u32 as i64;
                 let hiw = word2 as u32 as i64;
-                insns.push(Ins::ConstI64 { dst: aa, v: ((hiw << 16) | (lo & 0xFFFF)) });
+                insns.push(Ins::ConstI64 {
+                    dst: aa,
+                    v: ((hiw << 16) | (lo & 0xFFFF)),
+                });
                 i += 3;
             }
             0x18 => {
@@ -182,7 +224,10 @@ pub fn decode_method(
                 i += 5;
             }
             0x19 => {
-                insns.push(Ins::ConstI64 { dst: aa, v: ((word1 as i16 as i64) << 48) });
+                insns.push(Ins::ConstI64 {
+                    dst: aa,
+                    v: ((word1 as i16 as i64) << 48),
+                });
                 i += 2;
             }
             0x1a | 0x1b => {
@@ -211,7 +256,11 @@ pub fn decode_method(
             0x20 => {
                 let tdesc = dex.type_name(u16v).unwrap_or("?").to_string();
                 let class = reg.intern_type(&tdesc);
-                insns.push(Ins::InstanceOf { dst: a4, obj: b4, class });
+                insns.push(Ins::InstanceOf {
+                    dst: a4,
+                    obj: b4,
+                    class,
+                });
                 i += 2;
             }
             0x21 => {
@@ -227,7 +276,11 @@ pub fn decode_method(
             0x23 => {
                 let edesc = dex.type_name(u16v).unwrap_or("[?").to_string();
                 let elem = reg.intern_type(&edesc);
-                insns.push(Ins::NewArray { dst: a4, len: b4, elem_desc: elem });
+                insns.push(Ins::NewArray {
+                    dst: a4,
+                    len: b4,
+                    elem_desc: elem,
+                });
                 i += 2;
             }
             0x24 | 0x25 => {
@@ -242,9 +295,17 @@ pub fn decode_method(
                     rlist[2] = ((word2 >> 8) & 0x0F) as u8;
                     rlist[3] = ((word2 >> 12) & 0x0F) as u8;
                     rlist[4] = a4; // G register (low nibble of byte1)
-                    insns.push(Ins::FilledNewArray { regs: rlist, count, elem_desc: elem });
+                    insns.push(Ins::FilledNewArray {
+                        regs: rlist,
+                        count,
+                        elem_desc: elem,
+                    });
                 } else {
-                    insns.push(Ins::FilledNewArray { regs: [aa, 0, 0, 0, 0], count: word1 as u8, elem_desc: elem });
+                    insns.push(Ins::FilledNewArray {
+                        regs: [aa, 0, 0, 0, 0],
+                        count: word1 as u8,
+                        elem_desc: elem,
+                    });
                 }
                 i += 3;
             }
@@ -252,7 +313,10 @@ pub fn decode_method(
                 let off = s32_at(raw, i + 1);
                 let payload_unit = (i as i64 + off as i64) as usize;
                 let payload = parse_fill_payload(raw, payload_unit)?;
-                insns.push(Ins::FillArrayData { arr: aa, data: Box::new(payload) });
+                insns.push(Ins::FillArrayData {
+                    arr: aa,
+                    data: Box::new(payload),
+                });
                 i += 3;
             }
             0x27 => {
@@ -281,7 +345,11 @@ pub fn decode_method(
                 } else {
                     SwitchKind::Sparse
                 };
-                insns.push(Ins::Switch { reg: aa, kind, table: Box::new(table) });
+                insns.push(Ins::Switch {
+                    reg: aa,
+                    kind,
+                    table: Box::new(table),
+                });
                 i += 3;
             }
             0x2d..=0x31 => {
@@ -292,7 +360,12 @@ pub fn decode_method(
                     0x30 => CmpOp::DoubleG,
                     _ => CmpOp::Long,
                 };
-                insns.push(Ins::Cmp { op: cop, dst: aa, a: word1 as u8, b: (word1 >> 8) as u8 });
+                insns.push(Ins::Cmp {
+                    op: cop,
+                    dst: aa,
+                    a: word1 as u8,
+                    b: (word1 >> 8) as u8,
+                });
                 i += 2;
             }
             0x32..=0x37 => {
@@ -304,8 +377,16 @@ pub fn decode_method(
                     0x36 => Cond::Gt,
                     _ => Cond::Le,
                 };
-                insns.push(Ins::Branch { cond, a: a4, b: b4, target: 0 });
-                patches.push(Patch { ins: insns.len() - 1, target_unit: i as i64 + s16 as i64 });
+                insns.push(Ins::Branch {
+                    cond,
+                    a: a4,
+                    b: b4,
+                    target: 0,
+                });
+                patches.push(Patch {
+                    ins: insns.len() - 1,
+                    target_unit: i as i64 + s16 as i64,
+                });
                 i += 2;
             }
             0x38..=0x3d => {
@@ -317,8 +398,15 @@ pub fn decode_method(
                     0x3c => Cond::Gt,
                     _ => Cond::Le,
                 };
-                insns.push(Ins::BranchZ { cond, a: aa, target: 0 });
-                patches.push(Patch { ins: insns.len() - 1, target_unit: i as i64 + s16 as i64 });
+                insns.push(Ins::BranchZ {
+                    cond,
+                    a: aa,
+                    target: 0,
+                });
+                patches.push(Patch {
+                    ins: insns.len() - 1,
+                    target_unit: i as i64 + s16 as i64,
+                });
                 i += 2;
             }
             0x44..=0x51 => {
@@ -346,8 +434,14 @@ pub fn decode_method(
                     .field_ids
                     .get(field_idx as usize)
                     .ok_or_else(|| DecodeError(format!("field idx {field_idx} out of range")))?;
-                let cdesc = dex.type_name(fid.class_idx as u32).unwrap_or("?").to_string();
-                let ndesc = dex.type_name(fid.type_idx as u32).unwrap_or("?").to_string();
+                let cdesc = dex
+                    .type_name(fid.class_idx as u32)
+                    .unwrap_or("?")
+                    .to_string();
+                let ndesc = dex
+                    .type_name(fid.type_idx as u32)
+                    .unwrap_or("?")
+                    .to_string();
                 let name = dex.string(fid.name_idx).unwrap_or("?").to_string();
                 let class = reg.intern_type(&cdesc);
                 let desc = reg.intern_type(&ndesc);
@@ -356,9 +450,17 @@ pub fn decode_method(
                 let is_instance = op < 0x60;
                 if is_instance {
                     if op < 0x59 {
-                        insns.push(Ins::IGet { field, dst: a4, obj: b4 });
+                        insns.push(Ins::IGet {
+                            field,
+                            dst: a4,
+                            obj: b4,
+                        });
                     } else {
-                        insns.push(Ins::IPut { field, src: a4, obj: b4 });
+                        insns.push(Ins::IPut {
+                            field,
+                            src: a4,
+                            obj: b4,
+                        });
                     }
                 } else if op < 0x65 {
                     insns.push(Ins::SGet { field, dst: aa });
@@ -378,8 +480,15 @@ pub fn decode_method(
                 let shorty_id = reg.intern_shorty(dex.string(proto.shorty_idx).unwrap_or(shorty));
                 let is_range = op >= 0x74;
                 let mref = match op & 0x7F {
-                    0x6e | 0x74 => MethodRef::Virtual { name, shorty: shorty_id, is_interface: false },
-                    0x6f | 0x75 => MethodRef::Super { name, shorty: shorty_id },
+                    0x6e | 0x74 => MethodRef::Virtual {
+                        name,
+                        shorty: shorty_id,
+                        is_interface: false,
+                    },
+                    0x6f | 0x75 => MethodRef::Super {
+                        name,
+                        shorty: shorty_id,
+                    },
                     0x70 | 0x76 => MethodRef::Direct {
                         dex: reg.current_dex,
                         method_idx: midx,
@@ -393,10 +502,18 @@ pub fn decode_method(
                         resolved: u32::MAX,
                     },
                     // invoke-interface / invoke-interface/range
-                    _ => MethodRef::Virtual { name, shorty: shorty_id, is_interface: true },
+                    _ => MethodRef::Virtual {
+                        name,
+                        shorty: shorty_id,
+                        is_interface: true,
+                    },
                 };
                 if is_range {
-                    insns.push(Ins::InvokeRange { method: mref, start: word1 as u8, count: aa });
+                    insns.push(Ins::InvokeRange {
+                        method: mref,
+                        start: word1 as u8,
+                        count: aa,
+                    });
                 } else {
                     // 35c: unit0 = op|A|G, unit1 = method idx, unit2 = FEDC regs
                     let mut rlist = [0u8; 5];
@@ -406,7 +523,11 @@ pub fn decode_method(
                     rlist[3] = ((word2 >> 12) & 0x0F) as u8;
                     rlist[4] = a4; // G register (low nibble)
                     let count = b4; // arg count (high nibble)
-                    insns.push(Ins::Invoke { method: mref, regs: rlist, count });
+                    insns.push(Ins::Invoke {
+                        method: mref,
+                        regs: rlist,
+                        count,
+                    });
                 }
                 i += 3;
             }
@@ -434,7 +555,11 @@ pub fn decode_method(
                     0x8e => ConvOp::IntToChar,
                     _ => ConvOp::IntToShort,
                 };
-                insns.push(Ins::Conv { op: cop, dst: a4, a: b4 });
+                insns.push(Ins::Conv {
+                    op: cop,
+                    dst: a4,
+                    a: b4,
+                });
                 i += 1;
             }
             0x90..=0xaf => {
@@ -453,7 +578,13 @@ pub fn decode_method(
                 // binop/2addr (12x): 0xb0-0xba int, 0xbb-0xc5 long,
                 // 0xc6-0xca float, 0xcb-0xcf double
                 let (mop, wide, float) = twoaddr_full(op);
-                insns.push(Ins::Math2Addr { op: mop, wide, float, a: a4, b: b4 });
+                insns.push(Ins::Math2Addr {
+                    op: mop,
+                    wide,
+                    float,
+                    a: a4,
+                    b: b4,
+                });
                 i += 1;
             }
             0xd0..=0xd7 => {
@@ -468,7 +599,12 @@ pub fn decode_method(
                     0xd6 => MathOp::Or,
                     _ => MathOp::Xor,
                 };
-                insns.push(Ins::MathLit { op: mop, dst: a4, a: b4, lit: s16 });
+                insns.push(Ins::MathLit {
+                    op: mop,
+                    dst: a4,
+                    a: b4,
+                    lit: s16,
+                });
                 i += 2;
             }
             0xd8..=0xe2 => {
@@ -504,9 +640,7 @@ pub fn decode_method(
                 i += 3;
             }
             _ => {
-                return derr(format!(
-                    "reserved/unknown opcode {op:#04x} at unit {i}"
-                ));
+                return derr(format!("reserved/unknown opcode {op:#04x} at unit {i}"));
             }
         }
     }
@@ -518,7 +652,9 @@ pub fn decode_method(
         }
         let t = unit_to_dec[target_unit as usize];
         if t < 0 {
-            return derr(format!("branch target not at instruction boundary (unit {target_unit})"));
+            return derr(format!(
+                "branch target not at instruction boundary (unit {target_unit})"
+            ));
         }
         match &mut insns[p.ins] {
             Ins::Goto { target } => *target = t as u32,
@@ -566,7 +702,11 @@ pub fn decode_method(
         if start_dec < 0 || end_dec < 0 {
             continue;
         }
-        tries.push((start_dec as u32, (end_dec - start_dec) as u16, handlers.len() - 1));
+        tries.push((
+            start_dec as u32,
+            (end_dec - start_dec) as u16,
+            handlers.len() - 1,
+        ));
     }
 
     if std::env::var("LB_TRACE").is_ok() {
@@ -588,36 +728,82 @@ pub fn decode_method(
                 Ins::ConstString { dst, s } => format!("const-str d{} s{}", dst, s),
                 Ins::ConstClass { dst, class } => format!("const-class d{} c{}", dst, class),
                 Ins::CheckCast { reg, class } => format!("check-cast r{} c{}", reg, class),
-                Ins::InstanceOf { dst, obj, class } => format!("instance-of d{} o{} c{}", dst, obj, class),
+                Ins::InstanceOf { dst, obj, class } => {
+                    format!("instance-of d{} o{} c{}", dst, obj, class)
+                }
                 Ins::ArrayLen { dst, arr } => format!("array-len d{} a{}", dst, arr),
                 Ins::NewInstance { dst, class } => format!("new d{} c{}", dst, class),
-                Ins::NewArray { dst, len, elem_desc } => format!("new-array d{} l{} t{}", dst, len, elem_desc),
-                Ins::FilledNewArray { count, elem_desc, .. } => format!("filled-new-array n{} t{}", count, elem_desc),
+                Ins::NewArray {
+                    dst,
+                    len,
+                    elem_desc,
+                } => format!("new-array d{} l{} t{}", dst, len, elem_desc),
+                Ins::FilledNewArray {
+                    count, elem_desc, ..
+                } => format!("filled-new-array n{} t{}", count, elem_desc),
                 Ins::FillArrayData { arr, .. } => format!("fill-data a{}", arr),
                 Ins::Switch { reg, .. } => format!("switch r{}", reg),
                 Ins::Throw { reg } => format!("throw r{}", reg),
                 Ins::Goto { target } => format!("goto {}", target),
-                Ins::Branch { cond, a, b, target } => format!("branch {:?} {} {} -> {}", cond, a, b, target),
-                Ins::BranchZ { cond, a, target } => format!("branchz {:?} {} -> {}", cond, a, target),
+                Ins::Branch { cond, a, b, target } => {
+                    format!("branch {:?} {} {} -> {}", cond, a, b, target)
+                }
+                Ins::BranchZ { cond, a, target } => {
+                    format!("branchz {:?} {} -> {}", cond, a, target)
+                }
                 Ins::Cmp { op, dst, a, b } => format!("cmp {:?} d{} {} {}", op, dst, a, b),
-                Ins::Math { op, wide, float, dst, a, b } => format!("math {:?} w{} f{} d{} {} {}", op, wide, float, dst, a, b),
-                Ins::MathLit { op, dst, a, lit } => format!("math-lit {:?} d{} {} {}", op, dst, a, lit),
-                Ins::Math2Addr { op, wide, float, a, b } => format!("2addr {:?} w{} f{} {} {}", op, wide, float, a, b),
+                Ins::Math {
+                    op,
+                    wide,
+                    float,
+                    dst,
+                    a,
+                    b,
+                } => format!("math {:?} w{} f{} d{} {} {}", op, wide, float, dst, a, b),
+                Ins::MathLit { op, dst, a, lit } => {
+                    format!("math-lit {:?} d{} {} {}", op, dst, a, lit)
+                }
+                Ins::Math2Addr {
+                    op,
+                    wide,
+                    float,
+                    a,
+                    b,
+                } => format!("2addr {:?} w{} f{} {} {}", op, wide, float, a, b),
                 Ins::Conv { op, dst, a } => format!("conv {:?} d{} a{}", op, dst, a),
-                Ins::AGet { elem_desc, dst, arr, idx } => format!("aget t{} d{} a{} i{}", elem_desc, dst, arr, idx),
-                Ins::APut { elem_desc, src, arr, idx } => format!("aput t{} s{} a{} i{}", elem_desc, src, arr, idx),
+                Ins::AGet {
+                    elem_desc,
+                    dst,
+                    arr,
+                    idx,
+                } => format!("aget t{} d{} a{} i{}", elem_desc, dst, arr, idx),
+                Ins::APut {
+                    elem_desc,
+                    src,
+                    arr,
+                    idx,
+                } => format!("aput t{} s{} a{} i{}", elem_desc, src, arr, idx),
                 Ins::IGet { field, dst, obj } => format!("iget {:?} d{} o{}", field, dst, obj),
                 Ins::IPut { field, src, obj } => format!("iput {:?} s{} o{}", field, src, obj),
                 Ins::SGet { field, dst } => format!("sget {:?} d{}", field, dst),
                 Ins::SPut { field, src } => format!("sput {:?} s{}", field, src),
-                Ins::Invoke { method, regs, count } => format!("invoke {:?} regs={:?} n={}", method, regs, count),
-                Ins::InvokeRange { method, start, count } => format!("invoke-range {:?} s{} n={}", method, start, count),
+                Ins::Invoke {
+                    method,
+                    regs,
+                    count,
+                } => format!("invoke {:?} regs={:?} n={}", method, regs, count),
+                Ins::InvokeRange {
+                    method,
+                    start,
+                    count,
+                } => format!("invoke-range {:?} s{} n={}", method, start, count),
                 Ins::MonitorEnter { obj } => format!("mon-enter r{}", obj),
                 Ins::MonitorExit { obj } => format!("mon-exit r{}", obj),
             };
             eprintln!("  [{}] {}", idx, kind);
         }
     }
+    crate::decode_types::validate_registers(&insns, code.registers_size).map_err(DecodeError)?;
     Ok(MethodCode {
         insns,
         registers_size: code.registers_size,
@@ -774,5 +960,3 @@ fn parse_fill_payload(raw: &[u16], unit: usize) -> Result<FillPayload, DecodeErr
     data.truncate((sz as usize) * (width as usize));
     Ok(FillPayload::Data { width, data })
 }
-
-

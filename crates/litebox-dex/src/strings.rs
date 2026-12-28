@@ -3,7 +3,10 @@
 //! Decodes defensively: malformed sequences become U+FFFD, never panic.
 
 pub fn decode_mutf8(bytes: &[u8], utf16_len_hint: usize) -> String {
-    let mut out = String::with_capacity(utf16_len_hint.max(8));
+    let cap = utf16_len_hint
+        .min(bytes.len().saturating_mul(2))
+        .saturating_add(8);
+    let mut out = String::with_capacity(cap);
     let mut i = 0usize;
     let n = bytes.len();
     while i < n {

@@ -69,7 +69,9 @@ impl PackageManager {
             .map_err(|_| PmError::Manifest("missing AndroidManifest.xml".into()))?;
         let manifest = axml::parse_manifest(&axml).map_err(PmError::Manifest)?;
         if manifest.package.is_empty() {
-            return Err(PmError::Manifest("manifest has no package attribute".into()));
+            return Err(PmError::Manifest(
+                "manifest has no package attribute".into(),
+            ));
         }
         // collect all dex files (classes.dex, classes2.dex, ...); each must
         // parse before the package is accepted
@@ -77,7 +79,12 @@ impl PackageManager {
         std::fs::create_dir_all(&pkg_dir).map_err(PmError::Io)?;
         let mut dex_paths = Vec::new();
         let mut dex_count = 0;
-        for name in ["classes.dex", "classes2.dex", "classes3.dex", "classes4.dex"] {
+        for name in [
+            "classes.dex",
+            "classes2.dex",
+            "classes3.dex",
+            "classes4.dex",
+        ] {
             if let Ok(dex) = ar.read(name) {
                 litebox_dex::Dex::parse(dex.clone()).map_err(PmError::Dex)?;
                 let disk = pkg_dir.join(name);
@@ -103,25 +110,47 @@ impl PackageManager {
             ("package", litebox_json::Json::str(pkg.package.clone())),
             (
                 "version_name",
-                pkg.version_name.clone().map(litebox_json::Json::Str).unwrap_or(litebox_json::Json::Null),
+                pkg.version_name
+                    .clone()
+                    .map(litebox_json::Json::Str)
+                    .unwrap_or(litebox_json::Json::Null),
             ),
             (
                 "label",
-                pkg.label.clone().map(litebox_json::Json::Str).unwrap_or(litebox_json::Json::Null),
+                pkg.label
+                    .clone()
+                    .map(litebox_json::Json::Str)
+                    .unwrap_or(litebox_json::Json::Null),
             ),
             (
                 "launcher_activity",
-                pkg.launcher_activity.clone().map(litebox_json::Json::Str).unwrap_or(litebox_json::Json::Null),
+                pkg.launcher_activity
+                    .clone()
+                    .map(litebox_json::Json::Str)
+                    .unwrap_or(litebox_json::Json::Null),
             ),
             (
                 "activities",
-                litebox_json::Json::Arr(pkg.activities.iter().map(|a| litebox_json::Json::str(a.clone())).collect()),
+                litebox_json::Json::Arr(
+                    pkg.activities
+                        .iter()
+                        .map(|a| litebox_json::Json::str(a.clone()))
+                        .collect(),
+                ),
             ),
             (
                 "dex_paths",
-                litebox_json::Json::Arr(pkg.dex_paths.iter().map(|d| litebox_json::Json::str(d.clone())).collect()),
+                litebox_json::Json::Arr(
+                    pkg.dex_paths
+                        .iter()
+                        .map(|d| litebox_json::Json::str(d.clone()))
+                        .collect(),
+                ),
             ),
-            ("installed_at_ms", litebox_json::Json::u32n(pkg.installed_at_ms as u32)),
+            (
+                "installed_at_ms",
+                litebox_json::Json::u32n(pkg.installed_at_ms as u32),
+            ),
             ("source", litebox_json::Json::str(pkg.source.clone())),
         ]);
         std::fs::write(
@@ -134,7 +163,9 @@ impl PackageManager {
 
     pub fn list(&self) -> Vec<InstalledPackage> {
         let mut out = Vec::new();
-        let Ok(entries) = std::fs::read_dir(&self.dir) else { return out };
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+            return out;
+        };
         for e in entries.flatten() {
             let p = e.path();
             if p.extension().and_then(|x| x.to_str()) == Some("json") {
@@ -144,14 +175,21 @@ impl PackageManager {
                         let dex_paths = v
                             .get("dex_paths")
                             .and_then(|d| d.as_arr())
-                            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|x| x.as_str().map(String::from))
+                                    .collect()
+                            })
                             .unwrap_or_else(Vec::new);
-                        let launcher_activity =
-                            v.str_field("launcher_activity").map(String::from);
+                        let launcher_activity = v.str_field("launcher_activity").map(String::from);
                         let activities = v
                             .get("activities")
                             .and_then(|d| d.as_arr())
-                            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|x| x.as_str().map(String::from))
+                                    .collect()
+                            })
                             .unwrap_or_else(Vec::new);
                         out.push(InstalledPackage {
                             package,
@@ -241,14 +279,18 @@ impl AppHandle {
         let cid = machine
             .registry
             .class_by_name(&self.class_desc)
-            .ok_or_else(|| PmError::Manifest(format!("activity class {} not loaded", self.class_desc)))?;
+            .ok_or_else(|| {
+                PmError::Manifest(format!("activity class {} not loaded", self.class_desc))
+            })?;
         let cls = &machine.registry.classes[cid as usize];
         let gidx = cls
             .vmap
             .get(&(nid.unwrap_or(u32::MAX), sid))
             .or_else(|| cls.dmap.get(&(nid.unwrap_or(u32::MAX), 1)))
             .copied()
-            .ok_or_else(|| PmError::Manifest(format!("{} lacks {}{}", self.class_desc, method, shorty)))?;
+            .ok_or_else(|| {
+                PmError::Manifest(format!("{} lacks {}{}", self.class_desc, method, shorty))
+            })?;
         let this = self.activity;
         machine
             .invoke_global(self.task, gidx, this, args)
@@ -280,13 +322,14 @@ pub fn start_activity(
         .registry
         .ensure_class(tid)
         .map_err(|e| PmError::Manifest(format!("entry class {class_desc}: {e}")))?;
-    machine.init_class(
-        machine
-            .registry
-            .class_by_name(&class_desc)
-            .ok_or_else(|| PmError::Manifest("class vanished".into()))?,
-    )
-    .map_err(|e| PmError::Manifest(format!("clinit: {e}")))?;
+    machine
+        .init_class(
+            machine
+                .registry
+                .class_by_name(&class_desc)
+                .ok_or_else(|| PmError::Manifest("class vanished".into()))?,
+        )
+        .map_err(|e| PmError::Manifest(format!("clinit: {e}")))?;
     let obj = machine
         .alloc_instance_named(&class_desc)
         .map_err(|spec| PmError::Manifest(format!("alloc: {} {}", spec.class, spec.msg)))?;

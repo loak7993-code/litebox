@@ -7,13 +7,31 @@ use std::collections::HashSet;
 pub enum PauseReason {
     Manual,
     Step,
-    Breakpoint { method: u32, pc: u32 },
-    MethodEntry { method: u32 },
-    Throw { class_desc: String, message: String },
-    UnsupportedApi { detail: String },
-    TaskExit { task: u32 },
-    Uncaught { class_desc: String, message: String, task: u32 },
-    VmFault { detail: String },
+    Breakpoint {
+        method: u32,
+        pc: u32,
+    },
+    MethodEntry {
+        method: u32,
+    },
+    Throw {
+        class_desc: String,
+        message: String,
+    },
+    UnsupportedApi {
+        detail: String,
+    },
+    TaskExit {
+        task: u32,
+    },
+    Uncaught {
+        class_desc: String,
+        message: String,
+        task: u32,
+    },
+    VmFault {
+        detail: String,
+    },
     Budget,
     Idle,
 }

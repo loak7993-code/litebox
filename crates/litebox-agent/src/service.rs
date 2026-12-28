@@ -5,11 +5,11 @@
 
 use litebox_android::pm::{load_into, PackageManager};
 use litebox_android::render_screen;
+use litebox_core::{Config, EventLevel};
 use litebox_dalvik::interp::{RunOutcome, VmStats};
 use litebox_dalvik::snapshot;
 use litebox_dalvik::value::Value;
 use litebox_dalvik::{Machine, PauseReason};
-use litebox_core::{Config, EventLevel};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -30,7 +30,10 @@ pub struct RpcError {
 
 impl RpcError {
     pub fn new(code: i64, msg: impl Into<String>) -> Self {
-        RpcError { code, message: msg.into() }
+        RpcError {
+            code,
+            message: msg.into(),
+        }
     }
     pub fn invalid(msg: impl Into<String>) -> Self {
         Self::new(-32602, msg)
@@ -45,7 +48,10 @@ type Res = Result<litebox_json::Json, RpcError>;
 fn event_json(e: &litebox_core::EventRecord) -> litebox_json::Json {
     litebox_json::Json::obj(vec![
         ("seq", litebox_json::Json::u32n(e.seq as u32)),
-        ("ts_us", litebox_json::Json::u32n((e.ts_us & 0xFFFF_FFFF) as u32)),
+        (
+            "ts_us",
+            litebox_json::Json::u32n((e.ts_us & 0xFFFF_FFFF) as u32),
+        ),
         ("level", litebox_json::Json::str(e.level.as_str())),
         ("tag", litebox_json::Json::str(e.tag.clone())),
         ("msg", litebox_json::Json::str(e.msg.clone())),
@@ -61,10 +67,15 @@ fn value_to_json(m: &Machine, v: &Value) -> litebox_json::Json {
         Value::D(x) => litebox_json::Json::num(*x),
         Value::R(r) => match m.heap.get(*r) {
             Some(litebox_dalvik::ObjectData::Str(s)) => litebox_json::Json::str(s.clone()),
-            Some(litebox_dalvik::ObjectData::Instance { class, .. }) => litebox_json::Json::obj(vec![
-                ("ref", litebox_json::Json::num(r.idx as f64)),
-                ("type", litebox_json::Json::str(m.registry.class_name(*class))),
-            ]),
+            Some(litebox_dalvik::ObjectData::Instance { class, .. }) => {
+                litebox_json::Json::obj(vec![
+                    ("ref", litebox_json::Json::num(r.idx as f64)),
+                    (
+                        "type",
+                        litebox_json::Json::str(m.registry.class_name(*class)),
+                    ),
+                ])
+            }
             Some(litebox_dalvik::ObjectData::Array { kind, data }) => {
                 let show = data.iter().take(32).map(|x| value_to_json(m, x)).collect();
                 litebox_json::Json::obj(vec![
@@ -90,15 +101,25 @@ impl VmService {
         let mut machine = Machine::new(&cfg);
         litebox_android::boot(&mut machine);
         let pm = PackageManager::new(cfg.packages_dir());
-        Ok(VmService { cfg, machine, pm, apps: HashMap::new(), seq: AtomicU32::new(0) })
+        Ok(VmService {
+            cfg,
+            machine,
+            pm,
+            apps: HashMap::new(),
+            seq: AtomicU32::new(0),
+        })
     }
 
     fn next_id(&self) -> u32 {
         self.seq.fetch_add(1, Ordering::SeqCst)
     }
 
-    fn load_package(&mut self, pkg: &litebox_android::pm::InstalledPackage) -> Result<(), RpcError> {
-        load_into(&mut self.machine, pkg).map_err(|e| RpcError::internal(format!("dex load: {e}")))?;
+    fn load_package(
+        &mut self,
+        pkg: &litebox_android::pm::InstalledPackage,
+    ) -> Result<(), RpcError> {
+        load_into(&mut self.machine, pkg)
+            .map_err(|e| RpcError::internal(format!("dex load: {e}")))?;
         Ok(())
     }
 
@@ -167,7 +188,10 @@ impl VmService {
             "pause" => {
                 self.machine.debug.paused = true;
                 self.machine.debug.last_reason = Some(PauseReason::Manual);
-                Ok(litebox_json::Json::obj(vec![("state", litebox_json::Json::str("paused"))]))
+                Ok(litebox_json::Json::obj(vec![(
+                    "state",
+                    litebox_json::Json::str("paused"),
+                )]))
             }
             "breakpoints.set" => self.bp_set(params),
             "breakpoints.list" => self.bp_list(),
@@ -218,33 +242,63 @@ impl VmService {
             .collect();
         Ok(litebox_json::Json::obj(vec![
             ("paused", litebox_json::Json::Bool(m.debug.paused)),
-            ("last_pause", m.debug.last_reason.clone().map(|r| {
-                let (k, d): (&str, String) = match &r {
-                    PauseReason::Manual => ("manual", String::new()),
-                    PauseReason::Step => ("step", String::new()),
-                    PauseReason::Breakpoint { method, pc } => ("breakpoint", format!("m{} pc{}", method, pc)),
-                    PauseReason::MethodEntry { method } => ("method_entry", format!("m{}", method)),
-                    PauseReason::Throw { class_desc, message } => ("throw", format!("{class_desc}: {message}")),
-                    PauseReason::UnsupportedApi { detail } => ("unsupported_api", detail.clone()),
-                    PauseReason::TaskExit { task } => ("task_exit", format!("t{}", task)),
-                    PauseReason::Uncaught { class_desc, message, task } => {
-                        ("uncaught", format!("t{task} {class_desc}: {message}"))
-                    }
-                    PauseReason::VmFault { detail } => ("vm_fault", detail.clone()),
-                    PauseReason::Budget => ("budget", String::new()),
-                    PauseReason::Idle => ("idle", String::new()),
-                };
-                litebox_json::Json::obj(vec![
-                    ("reason", litebox_json::Json::str(k)),
-                    ("detail", litebox_json::Json::str(d)),
-                ])
-            }).unwrap_or(litebox_json::Json::Null)),
-            ("instructions", litebox_json::Json::num(m.debug.instruction_count as f64)),
-            ("tasks", litebox_json::Json::num(m.tasks.live_count() as f64)),
+            (
+                "last_pause",
+                m.debug
+                    .last_reason
+                    .clone()
+                    .map(|r| {
+                        let (k, d): (&str, String) = match &r {
+                            PauseReason::Manual => ("manual", String::new()),
+                            PauseReason::Step => ("step", String::new()),
+                            PauseReason::Breakpoint { method, pc } => {
+                                ("breakpoint", format!("m{} pc{}", method, pc))
+                            }
+                            PauseReason::MethodEntry { method } => {
+                                ("method_entry", format!("m{}", method))
+                            }
+                            PauseReason::Throw {
+                                class_desc,
+                                message,
+                            } => ("throw", format!("{class_desc}: {message}")),
+                            PauseReason::UnsupportedApi { detail } => {
+                                ("unsupported_api", detail.clone())
+                            }
+                            PauseReason::TaskExit { task } => ("task_exit", format!("t{}", task)),
+                            PauseReason::Uncaught {
+                                class_desc,
+                                message,
+                                task,
+                            } => ("uncaught", format!("t{task} {class_desc}: {message}")),
+                            PauseReason::VmFault { detail } => ("vm_fault", detail.clone()),
+                            PauseReason::Budget => ("budget", String::new()),
+                            PauseReason::Idle => ("idle", String::new()),
+                        };
+                        litebox_json::Json::obj(vec![
+                            ("reason", litebox_json::Json::str(k)),
+                            ("detail", litebox_json::Json::str(d)),
+                        ])
+                    })
+                    .unwrap_or(litebox_json::Json::Null),
+            ),
+            (
+                "instructions",
+                litebox_json::Json::num(m.debug.instruction_count as f64),
+            ),
+            (
+                "tasks",
+                litebox_json::Json::num(m.tasks.live_count() as f64),
+            ),
             ("heap_objects", litebox_json::Json::num(m.heap.len() as f64)),
-            ("heap_bytes", litebox_json::Json::num(m.heap.live_bytes as f64)),
+            (
+                "heap_bytes",
+                litebox_json::Json::num(m.heap.live_bytes as f64),
+            ),
             ("gcs", litebox_json::Json::num(m.heap.gc_count as f64)),
-            ("uptime_ms", litebox_json::Json::num(m.clock.millis() as f64)),
+            (
+                "uptime_ms",
+                litebox_json::Json::num(m.clock.millis() as f64),
+            ),
             ("apps", litebox_json::Json::Arr(apps)),
             ("stats", self.stats_json()),
         ]))
@@ -253,14 +307,29 @@ impl VmService {
     fn stats_json(&self) -> litebox_json::Json {
         let s: &VmStats = &self.machine.stats;
         litebox_json::Json::obj(vec![
-            ("instructions", litebox_json::Json::num(s.instructions as f64)),
+            (
+                "instructions",
+                litebox_json::Json::num(s.instructions as f64),
+            ),
             ("invokes", litebox_json::Json::num(s.invokes as f64)),
-            ("native_calls", litebox_json::Json::num(s.native_calls as f64)),
-            ("exceptions", litebox_json::Json::num(s.exceptions_thrown as f64)),
+            (
+                "native_calls",
+                litebox_json::Json::num(s.native_calls as f64),
+            ),
+            (
+                "exceptions",
+                litebox_json::Json::num(s.exceptions_thrown as f64),
+            ),
             ("allocations", litebox_json::Json::num(s.allocations as f64)),
             ("class_inits", litebox_json::Json::num(s.class_inits as f64)),
-            ("task_switches", litebox_json::Json::num(s.task_switches as f64)),
-            ("unsupported_calls", litebox_json::Json::num(s.unsupported_calls as f64)),
+            (
+                "task_switches",
+                litebox_json::Json::num(s.task_switches as f64),
+            ),
+            (
+                "unsupported_calls",
+                litebox_json::Json::num(s.unsupported_calls as f64),
+            ),
         ])
     }
 
@@ -268,12 +337,18 @@ impl VmService {
         let cfg = self.cfg.clone();
         let svc = VmService::new(cfg).map_err(RpcError::internal)?;
         *self = svc;
-        Ok(litebox_json::Json::obj(vec![("reset", litebox_json::Json::Bool(true))]))
+        Ok(litebox_json::Json::obj(vec![(
+            "reset",
+            litebox_json::Json::Bool(true),
+        )]))
     }
 
     fn pm_install(&mut self, params: &litebox_json::Json) -> Res {
-        let path = params.str_field("path").ok_or_else(|| RpcError::invalid("path required"))?;
-        let bytes = std::fs::read(path).map_err(|e| RpcError::invalid(format!("read {path}: {e}")))?;
+        let path = params
+            .str_field("path")
+            .ok_or_else(|| RpcError::invalid("path required"))?;
+        let bytes =
+            std::fs::read(path).map_err(|e| RpcError::invalid(format!("read {path}: {e}")))?;
         let now = self.machine.wall_clock_start_ms;
         let pkg = self
             .pm
@@ -282,13 +357,31 @@ impl VmService {
         self.load_package(&pkg)?;
         Ok(litebox_json::Json::obj(vec![
             ("package", litebox_json::Json::str(pkg.package)),
-            ("version", pkg.version_name.clone().map(litebox_json::Json::Str).unwrap_or(litebox_json::Json::Null)),
-            ("label", pkg.label.clone().map(litebox_json::Json::Str).unwrap_or(litebox_json::Json::Null)),
+            (
+                "version",
+                pkg.version_name
+                    .clone()
+                    .map(litebox_json::Json::Str)
+                    .unwrap_or(litebox_json::Json::Null),
+            ),
+            (
+                "label",
+                pkg.label
+                    .clone()
+                    .map(litebox_json::Json::Str)
+                    .unwrap_or(litebox_json::Json::Null),
+            ),
             (
                 "launcher",
-                pkg.launcher_activity.clone().map(litebox_json::Json::Str).unwrap_or(litebox_json::Json::Null),
+                pkg.launcher_activity
+                    .clone()
+                    .map(litebox_json::Json::Str)
+                    .unwrap_or(litebox_json::Json::Null),
             ),
-            ("dex_files", litebox_json::Json::num(pkg.dex_paths.len() as f64)),
+            (
+                "dex_files",
+                litebox_json::Json::num(pkg.dex_paths.len() as f64),
+            ),
         ]))
     }
 
@@ -299,9 +392,29 @@ impl VmService {
             .map(|p| {
                 litebox_json::Json::obj(vec![
                     ("package", litebox_json::Json::str(p.package)),
-                    ("version", p.version_name.clone().map(litebox_json::Json::Str).unwrap_or(litebox_json::Json::Null)),
-                    ("launcher", p.launcher_activity.clone().map(litebox_json::Json::Str).unwrap_or(litebox_json::Json::Null)),
-                    ("activities", litebox_json::Json::Arr(p.activities.iter().map(|a| litebox_json::Json::str(a.clone())).collect())),
+                    (
+                        "version",
+                        p.version_name
+                            .clone()
+                            .map(litebox_json::Json::Str)
+                            .unwrap_or(litebox_json::Json::Null),
+                    ),
+                    (
+                        "launcher",
+                        p.launcher_activity
+                            .clone()
+                            .map(litebox_json::Json::Str)
+                            .unwrap_or(litebox_json::Json::Null),
+                    ),
+                    (
+                        "activities",
+                        litebox_json::Json::Arr(
+                            p.activities
+                                .iter()
+                                .map(|a| litebox_json::Json::str(a.clone()))
+                                .collect(),
+                        ),
+                    ),
                 ])
             })
             .collect();
@@ -309,14 +422,24 @@ impl VmService {
     }
 
     fn pm_uninstall(&mut self, params: &litebox_json::Json) -> Res {
-        let package = params.str_field("package").ok_or_else(|| RpcError::invalid("package required"))?;
+        let package = params
+            .str_field("package")
+            .ok_or_else(|| RpcError::invalid("package required"))?;
         self.apps.remove(package);
-        let existed = self.pm.uninstall(package).map_err(|e| RpcError::internal(e.to_string()))?;
-        Ok(litebox_json::Json::obj(vec![("uninstalled", litebox_json::Json::Bool(existed))]))
+        let existed = self
+            .pm
+            .uninstall(package)
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+        Ok(litebox_json::Json::obj(vec![(
+            "uninstalled",
+            litebox_json::Json::Bool(existed),
+        )]))
     }
 
     fn app_start(&mut self, params: &litebox_json::Json) -> Res {
-        let package = params.str_field("package").ok_or_else(|| RpcError::invalid("package required"))?;
+        let package = params
+            .str_field("package")
+            .ok_or_else(|| RpcError::invalid("package required"))?;
         let pkgs = self.pm.list();
         let pkg = pkgs
             .into_iter()
@@ -341,7 +464,9 @@ impl VmService {
     }
 
     fn app_stop(&mut self, params: &litebox_json::Json) -> Res {
-        let package = params.str_field("handle").or_else(|| params.str_field("package"));
+        let package = params
+            .str_field("handle")
+            .or_else(|| params.str_field("package"));
         let Some(package) = package else {
             return Err(RpcError::invalid("handle or package required"));
         };
@@ -354,7 +479,10 @@ impl VmService {
         for k in &removed {
             self.apps.remove(k);
         }
-        Ok(litebox_json::Json::obj(vec![("stopped", litebox_json::Json::num(removed.len() as f64))]))
+        Ok(litebox_json::Json::obj(vec![(
+            "stopped",
+            litebox_json::Json::num(removed.len() as f64),
+        )]))
     }
 
     fn app_list(&mut self) -> Res {
@@ -389,7 +517,10 @@ impl VmService {
 
     fn bp_set(&mut self, params: &litebox_json::Json) -> Res {
         if let (Some(cls), Some(meth)) = (params.str_field("class"), params.str_field("method")) {
-            self.machine.debug.named_breakpoints.insert((cls.to_string(), meth.to_string()));
+            self.machine
+                .debug
+                .named_breakpoints
+                .insert((cls.to_string(), meth.to_string()));
             // also try to bind to a global method index now
             if let Some(cid) = self.machine.registry.class_by_name(cls) {
                 let nid = self.machine.registry.name_id(meth);
@@ -401,12 +532,19 @@ impl VmService {
                     }
                 }
             }
-            return Ok(litebox_json::Json::obj(vec![("bound", litebox_json::Json::Bool(true))]));
+            return Ok(litebox_json::Json::obj(vec![(
+                "bound",
+                litebox_json::Json::Bool(true),
+            )]));
         }
-        let method = param_u64(params, "method").ok_or_else(|| RpcError::invalid("method or class+method required"))?;
+        let method = param_u64(params, "method")
+            .ok_or_else(|| RpcError::invalid("method or class+method required"))?;
         let pc = param_u64(params, "pc").unwrap_or(0) as u32;
         self.machine.debug.breakpoints.insert((method as u32, pc));
-        Ok(litebox_json::Json::obj(vec![("bound", litebox_json::Json::Bool(true))]))
+        Ok(litebox_json::Json::obj(vec![(
+            "bound",
+            litebox_json::Json::Bool(true),
+        )]))
     }
 
     fn bp_list(&mut self) -> Res {
@@ -473,7 +611,10 @@ impl VmService {
         self.machine.debug.breakpoints.clear();
         self.machine.debug.method_breakpoints.clear();
         self.machine.debug.named_breakpoints.clear();
-        Ok(litebox_json::Json::obj(vec![("cleared", litebox_json::Json::Bool(true))]))
+        Ok(litebox_json::Json::obj(vec![(
+            "cleared",
+            litebox_json::Json::Bool(true),
+        )]))
     }
 
     fn state_tasks(&mut self) -> Res {
@@ -487,13 +628,24 @@ impl VmService {
                 litebox_json::Json::obj(vec![
                     ("id", litebox_json::Json::num(t.id as f64)),
                     ("name", litebox_json::Json::str(t.name.clone())),
-                    ("state", litebox_json::Json::str(format!("{:?}", t.state).split('{').next().unwrap_or("?").trim().to_string())),
+                    (
+                        "state",
+                        litebox_json::Json::str(
+                            format!("{:?}", t.state)
+                                .split('{')
+                                .next()
+                                .unwrap_or("?")
+                                .trim()
+                                .to_string(),
+                        ),
+                    ),
                     ("depth", litebox_json::Json::num(t.stack.len() as f64)),
                     (
                         "frame",
-                        t.stack.last().map(|f| {
-                            litebox_json::Json::num(f.method as f64)
-                        }).unwrap_or(litebox_json::Json::Null),
+                        t.stack
+                            .last()
+                            .map(|f| litebox_json::Json::num(f.method as f64))
+                            .unwrap_or(litebox_json::Json::Null),
                     ),
                 ])
             })
@@ -502,7 +654,8 @@ impl VmService {
     }
 
     fn state_frames(&mut self, params: &litebox_json::Json) -> Res {
-        let task = param_u64(params, "task").unwrap_or(self.machine.tasks.current_hint as u64) as u32;
+        let task =
+            param_u64(params, "task").unwrap_or(self.machine.tasks.current_hint as u64) as u32;
         let t = self
             .machine
             .tasks
@@ -529,10 +682,7 @@ impl VmService {
                         ),
                     ),
                     ("pc", litebox_json::Json::num(f.pc as f64)),
-                    (
-                        "method_global",
-                        litebox_json::Json::num(f.method as f64),
-                    ),
+                    ("method_global", litebox_json::Json::num(f.method as f64)),
                 ])
             })
             .collect();
@@ -555,14 +705,28 @@ impl VmService {
         }
         let breakdown = by_type
             .into_iter()
-            .map(|(k, v)| litebox_json::Json::obj(vec![("type", litebox_json::Json::str(k)), ("count", litebox_json::Json::num(v as f64))]))
+            .map(|(k, v)| {
+                litebox_json::Json::obj(vec![
+                    ("type", litebox_json::Json::str(k)),
+                    ("count", litebox_json::Json::num(v as f64)),
+                ])
+            })
             .collect();
         Ok(litebox_json::Json::obj(vec![
             ("objects", litebox_json::Json::num(m.heap.len() as f64)),
-            ("live_bytes", litebox_json::Json::num(m.heap.live_bytes as f64)),
-            ("allocations", litebox_json::Json::num(m.heap.alloc_count as f64)),
+            (
+                "live_bytes",
+                litebox_json::Json::num(m.heap.live_bytes as f64),
+            ),
+            (
+                "allocations",
+                litebox_json::Json::num(m.heap.alloc_count as f64),
+            ),
             ("gcs", litebox_json::Json::num(m.heap.gc_count as f64)),
-            ("budget_bytes", litebox_json::Json::num(m.heap_budget as f64)),
+            (
+                "budget_bytes",
+                litebox_json::Json::num(m.heap_budget as f64),
+            ),
             ("by_type", litebox_json::Json::Arr(breakdown)),
         ]))
     }
@@ -597,7 +761,9 @@ impl VmService {
                 ("type", litebox_json::Json::str(type_name)),
                 (
                     "text",
-                    preview.map(litebox_json::Json::Str).unwrap_or(litebox_json::Json::Null),
+                    preview
+                        .map(litebox_json::Json::Str)
+                        .unwrap_or(litebox_json::Json::Null),
                 ),
             ]));
             if out.len() >= limit {
@@ -624,26 +790,37 @@ impl VmService {
                     .enumerate()
                     .map(|(i, f)| {
                         litebox_json::Json::obj(vec![
-                            ("name", litebox_json::Json::str(self.machine.registry.name_str(f.name))),
-                            ("value", value_to_json(&self.machine, fields.get(i).unwrap_or(&Value::U))),
+                            (
+                                "name",
+                                litebox_json::Json::str(self.machine.registry.name_str(f.name)),
+                            ),
+                            (
+                                "value",
+                                value_to_json(&self.machine, fields.get(i).unwrap_or(&Value::U)),
+                            ),
                         ])
                     })
                     .collect();
                 Ok(litebox_json::Json::obj(vec![
                     ("ref", litebox_json::Json::num(id as f64)),
-                    ("type", litebox_json::Json::str(self.machine.registry.class_name(*class))),
+                    (
+                        "type",
+                        litebox_json::Json::str(self.machine.registry.class_name(*class)),
+                    ),
                     ("fields", litebox_json::Json::Arr(list)),
                 ]))
             }
             _other => Ok(value_to_json(
                 &self.machine,
                 &Value::R(litebox_dalvik::ObjRef { idx: id, gen: 0 }),
-            ))
+            )),
         }
     }
 
     fn state_statics(&mut self, params: &litebox_json::Json) -> Res {
-        let cls = params.str_field("class").ok_or_else(|| RpcError::invalid("class required"))?;
+        let cls = params
+            .str_field("class")
+            .ok_or_else(|| RpcError::invalid("class required"))?;
         let cid = self
             .machine
             .registry
@@ -654,7 +831,10 @@ impl VmService {
             .iter()
             .map(|s| {
                 litebox_json::Json::obj(vec![
-                    ("name", litebox_json::Json::str(self.machine.registry.name_str(s.name))),
+                    (
+                        "name",
+                        litebox_json::Json::str(self.machine.registry.name_str(s.name)),
+                    ),
                     ("value", value_to_json(&self.machine, &s.value)),
                 ])
             })
@@ -664,21 +844,34 @@ impl VmService {
 
     fn object_write(&mut self, params: &litebox_json::Json) -> Res {
         let id = param_u64(params, "ref").ok_or_else(|| RpcError::invalid("ref required"))? as u32;
-        let field = params.str_field("field").ok_or_else(|| RpcError::invalid("field required"))?;
-        let v = params.get("value").ok_or_else(|| RpcError::invalid("value required"))?;
+        let field = params
+            .str_field("field")
+            .ok_or_else(|| RpcError::invalid("field required"))?;
+        let v = params
+            .get("value")
+            .ok_or_else(|| RpcError::invalid("value required"))?;
         let r = litebox_dalvik::ObjRef { idx: id, gen: 0 };
         if !self.machine.heap.is_live(r) {
             return Err(RpcError::invalid(format!("object {id} not live")));
         }
         let nv = json_to_value(self, v);
         let ok = self.machine.set_instance_field(r, field, nv);
-        Ok(litebox_json::Json::obj(vec![("written", litebox_json::Json::Bool(ok))]))
+        Ok(litebox_json::Json::obj(vec![(
+            "written",
+            litebox_json::Json::Bool(ok),
+        )]))
     }
 
     fn static_write(&mut self, params: &litebox_json::Json) -> Res {
-        let cls = params.str_field("class").ok_or_else(|| RpcError::invalid("class required"))?;
-        let field = params.str_field("field").ok_or_else(|| RpcError::invalid("field required"))?;
-        let v = params.get("value").ok_or_else(|| RpcError::invalid("value required"))?;
+        let cls = params
+            .str_field("class")
+            .ok_or_else(|| RpcError::invalid("class required"))?;
+        let field = params
+            .str_field("field")
+            .ok_or_else(|| RpcError::invalid("field required"))?;
+        let v = params
+            .get("value")
+            .ok_or_else(|| RpcError::invalid("value required"))?;
         let cid = self
             .machine
             .registry
@@ -691,20 +884,32 @@ impl VmService {
             .ok_or_else(|| RpcError::invalid(format!("field {field} unknown")))?;
         let nv = json_to_value(self, v);
         let mut written = false;
-        for s in self.machine.registry.classes[cid as usize].statics.iter_mut() {
+        for s in self.machine.registry.classes[cid as usize]
+            .statics
+            .iter_mut()
+        {
             if s.name == nid {
                 s.value = nv;
                 written = true;
                 break;
             }
         }
-        Ok(litebox_json::Json::obj(vec![("written", litebox_json::Json::Bool(written))]))
+        Ok(litebox_json::Json::obj(vec![(
+            "written",
+            litebox_json::Json::Bool(written),
+        )]))
     }
 
     fn call(&mut self, params: &litebox_json::Json) -> Res {
-        let class_desc = params.str_field("class").ok_or_else(|| RpcError::invalid("class required"))?;
-        let method = params.str_field("method").ok_or_else(|| RpcError::invalid("method required"))?;
-        let sig = params.str_field("sig").ok_or_else(|| RpcError::invalid("sig required"))?;
+        let class_desc = params
+            .str_field("class")
+            .ok_or_else(|| RpcError::invalid("class required"))?;
+        let method = params
+            .str_field("method")
+            .ok_or_else(|| RpcError::invalid("method required"))?;
+        let sig = params
+            .str_field("sig")
+            .ok_or_else(|| RpcError::invalid("sig required"))?;
         let args_in: Vec<litebox_json::Json> = params
             .get("args")
             .and_then(|a| a.as_arr())
@@ -731,9 +936,9 @@ impl VmService {
             .machine
             .call_method_debuggable(this, class_desc, method, sig, args)
         {
-            Ok(litebox_dalvik::interp::CallOutcome::Returned(v)) => {
-                Ok(litebox_json::Json::obj(vec![("returned", value_to_json(&self.machine, &v))]))
-            }
+            Ok(litebox_dalvik::interp::CallOutcome::Returned(v)) => Ok(litebox_json::Json::obj(
+                vec![("returned", value_to_json(&self.machine, &v))],
+            )),
             Ok(litebox_dalvik::interp::CallOutcome::Paused(reason)) => {
                 let (kind, detail) = pause_reason_json(&reason);
                 Ok(litebox_json::Json::obj(vec![
@@ -787,7 +992,12 @@ impl VmService {
         let filtered: Vec<_> = events
             .into_iter()
             .filter(|e| level.map(|l| e.level >= l).unwrap_or(true))
-            .filter(|e| tag_filter.as_ref().map(|t| e.tag.contains(t)).unwrap_or(true))
+            .filter(|e| {
+                tag_filter
+                    .as_ref()
+                    .map(|t| e.tag.contains(t))
+                    .unwrap_or(true)
+            })
             .collect();
         let last = filtered.last().map(|e| e.seq + 1).unwrap_or(cursor);
         let _ = new_cursor;
@@ -804,7 +1014,11 @@ impl VmService {
         let path = params
             .str_field("path")
             .map(PathBuf::from)
-            .unwrap_or_else(|| self.cfg.snapshots_dir().join(format!("snap-{}.bin", self.next_id())));
+            .unwrap_or_else(|| {
+                self.cfg
+                    .snapshots_dir()
+                    .join(format!("snap-{}.bin", self.next_id()))
+            });
         let blob = snapshot::save(&self.machine);
         std::fs::write(&path, &blob).map_err(|e| RpcError::internal(format!("write: {e}")))?;
         Ok(litebox_json::Json::obj(vec![
@@ -814,7 +1028,9 @@ impl VmService {
     }
 
     fn snapshot_load(&mut self, params: &litebox_json::Json) -> Res {
-        let path = params.str_field("path").ok_or_else(|| RpcError::invalid("path required"))?;
+        let path = params
+            .str_field("path")
+            .ok_or_else(|| RpcError::invalid("path required"))?;
         let blob = std::fs::read(path).map_err(|e| RpcError::invalid(format!("read: {e}")))?;
         snapshot::load(&mut self.machine, &blob).map_err(|e| RpcError::internal(e.to_string()))?;
         Ok(litebox_json::Json::obj(vec![
@@ -834,7 +1050,9 @@ impl VmService {
 
     fn adb_connect(&mut self, params: &litebox_json::Json) -> Res {
         let adb = self.adb()?;
-        let host = params.str_field("host").ok_or_else(|| RpcError::invalid("host:port required"))?;
+        let host = params
+            .str_field("host")
+            .ok_or_else(|| RpcError::invalid("host:port required"))?;
         let (code, out, err) = crate::adb::run(
             &adb,
             &["connect".to_string(), host.to_string()],
@@ -843,13 +1061,18 @@ impl VmService {
         .map_err(|e| RpcError::internal(e.0))?;
         Ok(litebox_json::Json::obj(vec![
             ("code", litebox_json::Json::num(code as f64)),
-            ("output", litebox_json::Json::str(format!("{}{}", out, err).trim().to_string())),
+            (
+                "output",
+                litebox_json::Json::str(format!("{}{}", out, err).trim().to_string()),
+            ),
         ]))
     }
 
     fn adb_shell(&mut self, params: &litebox_json::Json) -> Res {
         let adb = self.adb()?;
-        let cmd = params.str_field("cmd").ok_or_else(|| RpcError::invalid("cmd required"))?;
+        let cmd = params
+            .str_field("cmd")
+            .ok_or_else(|| RpcError::invalid("cmd required"))?;
         let serial = params.str_field("serial");
         let timeout = std::time::Duration::from_secs(param_u64(params, "timeout").unwrap_or(30));
         crate::adb::shell(&adb, serial, cmd, timeout).map_err(|e| RpcError::internal(e.0))
@@ -857,29 +1080,40 @@ impl VmService {
 
     fn adb_install(&mut self, params: &litebox_json::Json) -> Res {
         let adb = self.adb()?;
-        let path = params.str_field("path").ok_or_else(|| RpcError::invalid("path required"))?;
+        let path = params
+            .str_field("path")
+            .ok_or_else(|| RpcError::invalid("path required"))?;
         let serial = params.str_field("serial");
-        let reinstall = params.get("reinstall").and_then(|v| v.as_bool()).unwrap_or(true);
+        let reinstall = params
+            .get("reinstall")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
         crate::adb::install(&adb, serial, path, reinstall).map_err(|e| RpcError::internal(e.0))
     }
 
     fn adb_uninstall(&mut self, params: &litebox_json::Json) -> Res {
         let adb = self.adb()?;
-        let package = params.str_field("package").ok_or_else(|| RpcError::invalid("package required"))?;
+        let package = params
+            .str_field("package")
+            .ok_or_else(|| RpcError::invalid("package required"))?;
         let serial = params.str_field("serial");
         crate::adb::uninstall(&adb, serial, package).map_err(|e| RpcError::internal(e.0))
     }
 
     fn adb_am_start(&mut self, params: &litebox_json::Json) -> Res {
         let adb = self.adb()?;
-        let component = params.str_field("component").ok_or_else(|| RpcError::invalid("component (pkg/.Activity) required"))?;
+        let component = params
+            .str_field("component")
+            .ok_or_else(|| RpcError::invalid("component (pkg/.Activity) required"))?;
         let serial = params.str_field("serial");
         crate::adb::am_start(&adb, serial, component).map_err(|e| RpcError::internal(e.0))
     }
 
     fn adb_input(&mut self, params: &litebox_json::Json) -> Res {
         let adb = self.adb()?;
-        let kind = params.str_field("kind").ok_or_else(|| RpcError::invalid("kind required (tap|swipe|text|keyevent)"))?;
+        let kind = params
+            .str_field("kind")
+            .ok_or_else(|| RpcError::invalid("kind required (tap|swipe|text|keyevent)"))?;
         let coords: Vec<i64> = params
             .get("args")
             .and_then(|a| a.as_arr())
@@ -938,14 +1172,23 @@ impl VmService {
             .map(|c| {
                 litebox_json::Json::obj(vec![
                     ("class", litebox_json::Json::str(c.name.clone())),
-                    ("methods", litebox_json::Json::num(c.own_methods.len() as f64)),
+                    (
+                        "methods",
+                        litebox_json::Json::num(c.own_methods.len() as f64),
+                    ),
                 ])
             })
             .collect();
         Ok(litebox_json::Json::obj(vec![
             ("shim_classes", litebox_json::Json::Arr(classes)),
-            ("dex_files", litebox_json::Json::num(self.machine.registry.dexes.len() as f64)),
-            ("native_methods", litebox_json::Json::num(self.machine.registry.natives.len() as f64)),
+            (
+                "dex_files",
+                litebox_json::Json::num(self.machine.registry.dexes.len() as f64),
+            ),
+            (
+                "native_methods",
+                litebox_json::Json::num(self.machine.registry.natives.len() as f64),
+            ),
             ("stats", self.stats_json()),
         ]))
     }
@@ -955,14 +1198,21 @@ fn pause_reason_json(reason: &PauseReason) -> (&'static str, String) {
     match reason {
         PauseReason::Manual => ("manual", String::new()),
         PauseReason::Step => ("step", String::new()),
-        PauseReason::Breakpoint { method, pc } => ("breakpoint", format!("method {method} pc {pc}")),
+        PauseReason::Breakpoint { method, pc } => {
+            ("breakpoint", format!("method {method} pc {pc}"))
+        }
         PauseReason::MethodEntry { method } => ("method_entry", format!("method {method}")),
-        PauseReason::Throw { class_desc, message } => ("throw", format!("{class_desc}: {message}")),
+        PauseReason::Throw {
+            class_desc,
+            message,
+        } => ("throw", format!("{class_desc}: {message}")),
         PauseReason::UnsupportedApi { detail } => ("unsupported_api", detail.clone()),
         PauseReason::TaskExit { task } => ("task_exit", format!("task {task}")),
-        PauseReason::Uncaught { class_desc, message, task } => {
-            ("uncaught", format!("task {task}: {class_desc}: {message}"))
-        }
+        PauseReason::Uncaught {
+            class_desc,
+            message,
+            task,
+        } => ("uncaught", format!("task {task}: {class_desc}: {message}")),
         PauseReason::VmFault { detail } => ("vm_fault", detail.clone()),
         PauseReason::Budget => ("budget", String::new()),
         PauseReason::Idle => ("idle", String::new()),
@@ -1019,8 +1269,11 @@ pub fn png_encode(screen: &litebox_core::Screen) -> Vec<u8> {
         let start = y * screen.width as usize * 4;
         raw.extend_from_slice(&screen.buf[start..start + screen.width as usize * 4]);
     }
-    chunk(&mut out, b"IDAT", &litebox_zip::inflate::zlib_compress_stored(&raw));
+    chunk(
+        &mut out,
+        b"IDAT",
+        &litebox_zip::inflate::zlib_compress_stored(&raw),
+    );
     chunk(&mut out, b"IEND", &[]);
     out
 }
-

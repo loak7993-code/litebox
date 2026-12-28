@@ -27,7 +27,12 @@ struct BitReader<'a> {
 
 impl<'a> BitReader<'a> {
     fn new(data: &'a [u8]) -> Self {
-        BitReader { data, pos: 0, bitbuf: 0, bitcnt: 0 }
+        BitReader {
+            data,
+            pos: 0,
+            bitbuf: 0,
+            bitcnt: 0,
+        }
     }
 
     #[inline]
@@ -67,8 +72,8 @@ impl<'a> BitReader<'a> {
 
 /// Canonical Huffman decoder built from per-symbol code lengths.
 struct Huffman {
-    counts: [u16; 16],     // number of codes of each bit length
-    symbols: Vec<u16>,     // symbols sorted by (length, symbol)
+    counts: [u16; 16], // number of codes of each bit length
+    symbols: Vec<u16>, // symbols sorted by (length, symbol)
 }
 
 impl Huffman {
@@ -136,13 +141,24 @@ const DIST_BASE: [u16; 30] = [
     2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
 ];
 const DIST_EXTRA: [u8; 30] = [
-    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
+    13,
 ];
 
 /// Inflate a raw DEFLATE stream. Returns decompressed bytes and bytes consumed.
 pub fn inflate(input: &[u8], size_hint: usize) -> Result<(Vec<u8>, usize), InflateError> {
+    inflate_bounded(input, size_hint, usize::MAX)
+}
+
+/// Like `inflate`, but fails if the output would exceed `max_out` bytes.
+pub fn inflate_bounded(
+    input: &[u8],
+    size_hint: usize,
+    max_out: usize,
+) -> Result<(Vec<u8>, usize), InflateError> {
     let mut br = BitReader::new(input);
-    let mut out: Vec<u8> = Vec::with_capacity(size_hint.max(64));
+    // Never trust the hint for a large upfront allocation.
+    let mut out: Vec<u8> = Vec::with_capacity(size_hint.clamp(64, 1 << 20));
 
     loop {
         let bfinal = br.bits(1);
@@ -158,6 +174,9 @@ pub fn inflate(input: &[u8], size_hint: usize) -> Result<(Vec<u8>, usize), Infla
                 let start = br.consumed_bytes();
                 if start + len > input.len() {
                     return err("stored block exceeds input");
+                }
+                if out.len().checked_add(len).is_none_or(|n| n > max_out) {
+                    return err("output exceeds declared size");
                 }
                 out.extend_from_slice(&input[start..start + len]);
                 br = BitReader::new(input);
@@ -180,7 +199,7 @@ pub fn inflate(input: &[u8], size_hint: usize) -> Result<(Vec<u8>, usize), Infla
                 let dist_lengths = [5u8; 30];
                 let lit = Huffman::new(&lit_lengths)?;
                 let dist = Huffman::new(&dist_lengths)?;
-                inflate_block(&mut br, &lit, &dist, &mut out)?;
+                inflate_block(&mut br, &lit, &dist, &mut out, max_out)?;
             }
             2 => {
                 let hlit = br.bits(5) as usize + 257;
@@ -239,7 +258,7 @@ pub fn inflate(input: &[u8], size_hint: usize) -> Result<(Vec<u8>, usize), Infla
                 }
                 let lit = Huffman::new(&lengths[..hlit])?;
                 let dist = Huffman::new(&lengths[hlit..])?;
-                inflate_block(&mut br, &lit, &dist, &mut out)?;
+                inflate_block(&mut br, &lit, &dist, &mut out, max_out)?;
             }
             _ => return err("reserved block type"),
         }
@@ -255,11 +274,17 @@ fn inflate_block(
     lit: &Huffman,
     dist: &Huffman,
     out: &mut Vec<u8>,
+    max_out: usize,
 ) -> Result<(), InflateError> {
     loop {
         let sym = lit.decode(br)?;
         match sym {
-            0..=255 => out.push(sym as u8),
+            0..=255 => {
+                if out.len() >= max_out {
+                    return err("output exceeds declared size");
+                }
+                out.push(sym as u8);
+            }
             256 => return Ok(()),
             257..=285 => {
                 let li = (sym - 257) as usize;
@@ -271,6 +296,9 @@ fn inflate_block(
                 let distance = DIST_BASE[dsym] as usize + br.bits(DIST_EXTRA[dsym] as u32) as usize;
                 if distance > out.len() {
                     return err("distance beyond output start");
+                }
+                if out.len().checked_add(len).is_none_or(|n| n > max_out) {
+                    return err("output exceeds declared size");
                 }
                 if distance >= len {
                     let start = out.len() - distance;
@@ -378,7 +406,7 @@ mod tests {
         push(1, 1, &mut acc, &mut nbits, &mut out_bytes); // BFINAL
         push(1, 1, &mut acc, &mut nbits, &mut out_bytes); // BTYPE bit0
         push(0, 1, &mut acc, &mut nbits, &mut out_bytes); // BTYPE bit1
-        // 'A' fixed: code 0x30+0x41=0x71, 8 bits
+                                                          // 'A' fixed: code 0x30+0x41=0x71, 8 bits
         push(0x71, 8, &mut acc, &mut nbits, &mut out_bytes);
         // 'B' fixed: code 0x30+0x42=0x72
         push(0x72, 8, &mut acc, &mut nbits, &mut out_bytes);
@@ -435,7 +463,9 @@ mod tests {
         let data = b"the quick brown fox jumped over the lazy dog ".repeat(40);
         let py = std::process::Command::new("python3")
             .arg("-c")
-            .arg("import sys,zlib;sys.stdout.buffer.write(zlib.compress(sys.stdin.buffer.read(),9))")
+            .arg(
+                "import sys,zlib;sys.stdout.buffer.write(zlib.compress(sys.stdin.buffer.read(),9))",
+            )
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .spawn();

@@ -35,7 +35,9 @@ impl Json {
         }
     }
     pub fn as_u32(&self) -> Option<u32> {
-        self.as_i64().filter(|&v| (0..=u32::MAX as i64).contains(&v)).map(|v| v as u32)
+        self.as_i64()
+            .filter(|&v| (0..=u32::MAX as i64).contains(&v))
+            .map(|v| v as u32)
     }
     pub fn as_bool(&self) -> Option<bool> {
         match self {
@@ -99,7 +101,11 @@ impl Json {
     }
 
     pub fn parse(input: &str) -> Result<Json, ParseError> {
-        let mut p = Parser { bytes: input.as_bytes(), pos: 0 };
+        let mut p = Parser {
+            bytes: input.as_bytes(),
+            pos: 0,
+            depth: 0,
+        };
         p.skip_ws();
         let v = p.value()?;
         p.skip_ws();
@@ -120,14 +126,23 @@ pub struct ParseError {
 
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "JSON parse error at line {} col {}: {}", self.line, self.col, self.message)
+        write!(
+            f,
+            "JSON parse error at line {} col {}: {}",
+            self.line, self.col, self.message
+        )
     }
 }
 impl std::error::Error for ParseError {}
 
+/// Maximum container nesting accepted by the parser. Keeps recursive descent
+/// bounded so hostile input cannot exhaust the stack.
+const MAX_DEPTH: usize = 512;
+
 struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -142,7 +157,12 @@ impl<'a> Parser<'a> {
                 col += 1;
             }
         }
-        ParseError { offset: self.pos, line, col, message: msg.to_string() }
+        ParseError {
+            offset: self.pos,
+            line,
+            col,
+            message: msg.to_string(),
+        }
     }
 
     fn skip_ws(&mut self) {
@@ -170,8 +190,18 @@ impl<'a> Parser<'a> {
 
     fn value(&mut self) -> Result<Json, ParseError> {
         match self.peek() {
-            Some(b'{') => self.object(),
-            Some(b'[') => self.array(),
+            Some(b'{') => {
+                self.enter()?;
+                let r = self.object();
+                self.depth -= 1;
+                r
+            }
+            Some(b'[') => {
+                self.enter()?;
+                let r = self.array();
+                self.depth -= 1;
+                r
+            }
             Some(b'"') => Ok(Json::Str(self.string()?)),
             Some(b't') => self.literal("true", Json::Bool(true)),
             Some(b'f') => self.literal("false", Json::Bool(false)),
@@ -182,8 +212,20 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn enter(&mut self) -> Result<(), ParseError> {
+        if self.depth >= MAX_DEPTH {
+            return Err(self.err("nesting too deep"));
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
     fn literal(&mut self, word: &str, v: Json) -> Result<Json, ParseError> {
-        if self.bytes[self.pos..].starts_with(word.as_bytes()) {
+        if self
+            .bytes
+            .get(self.pos..)
+            .is_some_and(|rest| rest.starts_with(word.as_bytes()))
+        {
             self.pos += word.len();
             Ok(v)
         } else {
@@ -310,7 +352,9 @@ impl<'a> Parser<'a> {
             // high surrogate: must be followed by \uDC00..\uDFFF
             if self.peek() == Some(b'\\') {
                 self.pos += 1;
-                let next = self.peek().ok_or_else(|| self.err("truncated surrogate pair"))?;
+                let next = self
+                    .peek()
+                    .ok_or_else(|| self.err("truncated surrogate pair"))?;
                 if next != b'u' {
                     return Err(self.err("unpaired surrogate in escape"));
                 }
@@ -372,7 +416,8 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
             }
         }
-        let text = std::str::from_utf8(&self.bytes[start..self.pos]).unwrap();
+        let text = std::str::from_utf8(&self.bytes[start..self.pos])
+            .map_err(|_| self.err("invalid number"))?;
         text.parse::<f64>()
             .map(Json::Num)
             .map_err(|_| self.err("number out of range"))
@@ -484,8 +529,12 @@ fn rust_f64_to_string(n: f64) -> String {
     loop {
         let s = format!("{:.*e}", prec.saturating_sub(1), n);
         if s.parse::<f64>() == Ok(n) {
-            let (mant, exp) = s.split_once('e').unwrap();
-            let exp: i32 = exp.parse().unwrap();
+            let Some((mant, exp)) = s.split_once('e') else {
+                return format!("{}", n);
+            };
+            let Ok(exp) = exp.parse::<i32>() else {
+                return format!("{}", n);
+            };
             if (-4..16).contains(&exp) {
                 return format!("{}", n);
             }
@@ -540,8 +589,19 @@ mod tests {
     #[test]
     fn rejects_bad_input() {
         for bad in [
-            "", "{", "[1,]", "{\"a\":}", "01", "\"\\x\"", "\"unterminated", "{\"a\" 1}",
-            "[1 2]", "\"\\ud800\"", "1e", "nan", "{'a':1}",
+            "",
+            "{",
+            "[1,]",
+            "{\"a\":}",
+            "01",
+            "\"\\x\"",
+            "\"unterminated",
+            "{\"a\" 1}",
+            "[1 2]",
+            "\"\\ud800\"",
+            "1e",
+            "nan",
+            "{'a':1}",
         ] {
             assert!(Json::parse(bad).is_err(), "should reject: {bad}");
         }
@@ -567,7 +627,12 @@ mod tests {
     #[test]
     fn insertion_order_preserved() {
         let v = Json::parse(r#"{"z":1,"a":2,"m":3}"#).unwrap();
-        let keys: Vec<&str> = v.as_obj().unwrap().iter().map(|(k, _)| k.as_str()).collect();
+        let keys: Vec<&str> = v
+            .as_obj()
+            .unwrap()
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .collect();
         assert_eq!(keys, vec!["z", "a", "m"]);
         assert!(v.to_string().starts_with(r#"{"z":1,"a":2,"m":3}"#));
     }
@@ -589,5 +654,18 @@ mod tests {
         let src = "[".repeat(depth) + &"]".repeat(depth);
         let v = Json::parse(&src).unwrap();
         assert_eq!(v.to_string(), src);
+    }
+
+    #[test]
+    fn rejects_excessive_nesting() {
+        let depth = MAX_DEPTH + 1;
+        let src = "[".repeat(depth) + &"]".repeat(depth);
+        let err = Json::parse(&src).unwrap_err();
+        assert!(err.message.contains("nesting"), "{err}");
+        let src = "{\"a\":".repeat(depth) + "1" + &"}".repeat(depth);
+        assert!(Json::parse(&src).is_err());
+        // Malformed deep input still fails cleanly without recursing further.
+        let src = "[".repeat(100_000);
+        assert!(Json::parse(&src).is_err());
     }
 }

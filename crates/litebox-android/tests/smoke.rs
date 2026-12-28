@@ -1,25 +1,27 @@
 //! End-to-end: run classes produced by the REAL Android toolchain (javac +
 //! d8) inside the VM. The smoke APK at examples/smoke/build/smoke.apk is
-//! built by build.sh with aapt2/d8/apksigner.
+//! built by build.sh with aapt2/d8/apksigner. Override its location with
+//! `LITEBOX_SMOKE_APK`; tests skip with a clear message when it is missing
+//! (set `LITEBOX_REQUIRE_SMOKE_APK=1` to turn a skip into a failure).
+
+mod common;
 
 use litebox_android::pm::{load_into, start_activity, PackageManager};
+use litebox_core::Config;
 use litebox_dalvik::value::Value;
 use litebox_dalvik::{Env, Machine};
-use litebox_core::Config;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 
-const SMOKE_APK: &str = "/root/litebox/examples/smoke/build/smoke.apk";
-
-fn smoke_pkg(home: &std::path::Path) -> litebox_android::pm::InstalledPackage {
+fn smoke_pkg(home: &Path, apk: &Path) -> litebox_android::pm::InstalledPackage {
     let pm = PackageManager::new(home.join("packages"));
-    let bytes = std::fs::read(SMOKE_APK).expect("smoke apk must be built first (examples/smoke/build.sh)");
-    pm.install_bytes(&bytes, SMOKE_APK.to_string(), 0).expect("install")
+    let bytes = std::fs::read(apk).expect("smoke apk readable");
+    pm.install_bytes(&bytes, apk.display().to_string(), 0)
+        .expect("install")
 }
 
 static HOME_SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-fn booted() -> Machine {
+fn booted(apk: &Path) -> Machine {
     let seq = HOME_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     // unique home per test: cargo runs tests in parallel within one process
     let cfg = Config {
@@ -28,12 +30,16 @@ fn booted() -> Machine {
     };
     let mut m = Machine::new(&cfg);
     litebox_android::boot(&mut m);
-    let pkg = smoke_pkg(&cfg.home);
+    let pkg = smoke_pkg(&cfg.home, apk);
     load_into(&mut m, &pkg).expect("load dexes");
     m
 }
 
-fn call_static(m: &mut Machine, sig: (&str, &str, &str), args: Vec<Value>) -> Result<Value, String> {
+fn call_static(
+    m: &mut Machine,
+    sig: (&str, &str, &str),
+    args: Vec<Value>,
+) -> Result<Value, String> {
     let (class_desc, method, shorty) = sig;
     let mut env = Env { m };
     env.call_static(class_desc, method, shorty, args)
@@ -42,20 +48,36 @@ fn call_static(m: &mut Machine, sig: (&str, &str, &str), args: Vec<Value>) -> Re
 
 #[test]
 fn arithmetic_recursion_and_strings() {
-    let mut m = booted();
+    let Some(apk) = common::smoke_apk() else {
+        return;
+    };
+    let mut m = booted(&apk);
 
     let fib_args = vec![Value::I(10)];
-    let v = call_static(&mut m, ("Lcom/litebox/smoke/Main;", "fib", "(I)I"), fib_args).unwrap();
+    let v = call_static(
+        &mut m,
+        ("Lcom/litebox/smoke/Main;", "fib", "(I)I"),
+        fib_args,
+    )
+    .unwrap();
     assert_eq!(v.as_i32(), 55, "fib(10)");
 
     let name = m.make_str("agent");
     let greet = call_static(
         &mut m,
-        ("Lcom/litebox/smoke/Main;", "greet", "(Ljava/lang/String;)Ljava/lang/String;"),
+        (
+            "Lcom/litebox/smoke/Main;",
+            "greet",
+            "(Ljava/lang/String;)Ljava/lang/String;",
+        ),
         vec![name],
     )
     .unwrap();
-    assert_eq!(m.str_value(greet).as_deref(), Some("hello, agent! fib=55"), "greet");
+    assert_eq!(
+        m.str_value(greet).as_deref(),
+        Some("hello, agent! fib=55"),
+        "greet"
+    );
 
     // array loop: sum(new int[]{1..5}) = 15
     let arr = m.alloc_array(litebox_dalvik::ArrayKind::Ints, 5);
@@ -64,12 +86,21 @@ fn arithmetic_recursion_and_strings() {
             *v = Value::I((i + 1) as i32);
         }
     }
-    let s = call_static(&mut m, ("Lcom/litebox/smoke/Main;", "sum", "([I)I"), vec![Value::R(arr)]).unwrap();
+    let s = call_static(
+        &mut m,
+        ("Lcom/litebox/smoke/Main;", "sum", "([I)I"),
+        vec![Value::R(arr)],
+    )
+    .unwrap();
     assert_eq!(s.as_i32(), 15, "sum");
 
     let d = call_static(
         &mut m,
-        ("Lcom/litebox/smoke/Main;", "switchDay", "(I)Ljava/lang/String;"),
+        (
+            "Lcom/litebox/smoke/Main;",
+            "switchDay",
+            "(I)Ljava/lang/String;",
+        ),
         vec![Value::I(2)],
     )
     .unwrap();
@@ -77,7 +108,11 @@ fn arithmetic_recursion_and_strings() {
 
     let d = call_static(
         &mut m,
-        ("Lcom/litebox/smoke/Main;", "switchDay", "(I)Ljava/lang/String;"),
+        (
+            "Lcom/litebox/smoke/Main;",
+            "switchDay",
+            "(I)Ljava/lang/String;",
+        ),
         vec![Value::I(9)],
     )
     .unwrap();
@@ -86,7 +121,10 @@ fn arithmetic_recursion_and_strings() {
 
 #[test]
 fn wide_and_float_ops() {
-    let mut m = booted();
+    let Some(apk) = common::smoke_apk() else {
+        return;
+    };
+    let mut m = booted(&apk);
     // wideOps(0x1234_5678, 0x9ABC_DEF0)
     let a: i64 = 0x1234_5678;
     let b: i64 = 0x9ABC_DEF0i64;
@@ -110,16 +148,27 @@ fn wide_and_float_ops() {
     let sv = m.make_str("x");
     let v = call_static(
         &mut m,
-        ("Lcom/litebox/smoke/Main;", "formatTest", "(ILjava/lang/String;D)Ljava/lang/String;"),
+        (
+            "Lcom/litebox/smoke/Main;",
+            "formatTest",
+            "(ILjava/lang/String;D)Ljava/lang/String;",
+        ),
         vec![Value::I(42), sv, Value::D(3.75)],
     )
     .unwrap();
-    assert_eq!(m.str_value(v).as_deref(), Some("42:x:3"), "string concat + casts");
+    assert_eq!(
+        m.str_value(v).as_deref(),
+        Some("42:x:3"),
+        "string concat + casts"
+    );
 }
 
 #[test]
 fn objects_arrays_exceptions() {
-    let mut m = booted();
+    let Some(apk) = common::smoke_apk() else {
+        return;
+    };
+    let mut m = booted(&apk);
 
     // Box objects through user constructor + virtual dispatch
     let boxes: Vec<Value> = (1..=4)
@@ -137,7 +186,11 @@ fn objects_arrays_exceptions() {
     }
     let v = call_static(
         &mut m,
-        ("Lcom/litebox/smoke/Main;", "boxSum", "([Lcom/litebox/smoke/Main$Box;)I"),
+        (
+            "Lcom/litebox/smoke/Main;",
+            "boxSum",
+            "([Lcom/litebox/smoke/Main$Box;)I",
+        ),
         vec![Value::R(barr)],
     )
     .unwrap();
@@ -159,11 +212,19 @@ fn objects_arrays_exceptions() {
     }
     let joined = call_static(
         &mut m,
-        ("Lcom/litebox/smoke/Main;", "join", "(Ljava/util/ArrayList;)Ljava/lang/String;"),
+        (
+            "Lcom/litebox/smoke/Main;",
+            "join",
+            "(Ljava/util/ArrayList;)Ljava/lang/String;",
+        ),
         vec![Value::R(list)],
     )
     .unwrap();
-    assert_eq!(m.str_value(joined).as_deref(), Some("a|b|c"), "iterator + StringBuilder");
+    assert_eq!(
+        m.str_value(joined).as_deref(),
+        Some("a|b|c"),
+        "iterator + StringBuilder"
+    );
 
     // exception: divBy(5, 0) throws ArithmeticException, catchable by dex handlers
     let err = call_static(
@@ -187,12 +248,15 @@ fn objects_arrays_exceptions() {
 
 #[test]
 fn activity_lifecycle_and_screen() {
-    let mut m = booted();
-    let pkg = smoke_pkg(std::path::Path::new(&format!(
-        "/tmp/litebox-test-{}-{}",
-        std::process::id(),
-        HOME_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-    )));
+    let Some(apk) = common::smoke_apk() else {
+        return;
+    };
+    let mut m = booted(&apk);
+    let seq = HOME_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let pkg = smoke_pkg(
+        Path::new(&format!("/tmp/litebox-test-{}-{}", std::process::id(), seq)),
+        &apk,
+    );
     let handle = start_activity(&mut m, &pkg, None).expect("start");
     handle.pump(&mut m).expect("pump onCreate");
 
@@ -205,19 +269,31 @@ fn activity_lifecycle_and_screen() {
 
     // logcat: onCreate event with fib value
     let (events, _) = m.bus.take_after(0, 1000);
-    let found = events.iter().any(|e| e.msg.contains("onCreate fired, fib(10)=55"));
-    assert!(found, "onCreate log event missing; got: {:?}", events.iter().map(|e| &e.msg).collect::<Vec<_>>());
+    let found = events
+        .iter()
+        .any(|e| e.msg.contains("onCreate fired, fib(10)=55"));
+    assert!(
+        found,
+        "onCreate log event missing; got: {:?}",
+        events.iter().map(|e| &e.msg).collect::<Vec<_>>()
+    );
 
     // render the view tree (the screenshot API does this) and check pixels
     let rendered = litebox_android::render_screen(&mut m);
     assert!(rendered, "activity with contentView found");
-    assert!(m.screen.buf.chunks(4).any(|p| p == [232, 234, 237, 255]), "text pixels present");
+    assert!(
+        m.screen.buf.chunks(4).any(|p| p == [232, 234, 237, 255]),
+        "text pixels present"
+    );
 }
 
 #[test]
 fn dex_matches_official_dexdump() {
+    let Some(apk) = common::smoke_apk() else {
+        return;
+    };
     // cross-check: official dexdump sees the same classes as our parser
-    let bytes = std::fs::read(SMOKE_APK).unwrap();
+    let bytes = std::fs::read(&apk).unwrap();
     let ar = litebox_zip::ZipArchive::open(&bytes).unwrap();
     let dex_bytes = ar.read("classes.dex").unwrap();
     let dex = litebox_dex::Dex::parse(dex_bytes).unwrap();
@@ -225,9 +301,4 @@ fn dex_matches_official_dexdump() {
     assert!(names.contains(&"Lcom/litebox/smoke/Main;".to_string()));
     assert!(names.contains(&"Lcom/litebox/smoke/SmokeActivity;".to_string()));
     assert_eq!(names.len(), 3, "Main, Main$Box, SmokeActivity: {:?}", names);
-}
-
-#[allow(unused)]
-fn _silence() {
-    let _ = Arc::new(1);
 }

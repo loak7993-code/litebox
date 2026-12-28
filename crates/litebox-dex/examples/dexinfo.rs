@@ -7,16 +7,22 @@ fn main() {
         eprintln!("usage: dexinfo <file.apk|file.dex> [class-descriptor]");
         std::process::exit(2);
     }
-    let path = &args[1];
     let filter = args.get(2).map(|s| s.as_str());
-    let bytes = std::fs::read(path).expect("read file");
+    if let Err(e) = dump(&args[1], filter) {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn dump(path: &str, filter: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
+    let bytes = std::fs::read(path)?;
     let dex_bytes = if bytes.starts_with(b"PK") {
-        let ar = litebox_zip::ZipArchive::open(&bytes).expect("zip");
-        ar.read("classes.dex").expect("classes.dex in apk")
+        let ar = litebox_zip::ZipArchive::open(&bytes)?;
+        ar.read("classes.dex")?
     } else {
         bytes
     };
-    let dex = litebox_dex::Dex::parse(dex_bytes).expect("dex");
+    let dex = litebox_dex::Dex::parse(dex_bytes)?;
     println!(
         "strings={} types={} protos={} fields={} methods={} classes={}",
         dex.strings_count(),
@@ -58,11 +64,16 @@ fn main() {
                 "  method {} {} {} code={} regs={} insns={}",
                 dex.method_name(mid).unwrap_or("?"),
                 proto.as_deref().unwrap_or("?"),
-                if m.access_flags & 0x100 != 0 { "abstract" } else { "" },
+                if m.access_flags & 0x100 != 0 {
+                    "abstract"
+                } else {
+                    ""
+                },
                 m.code.is_some(),
                 m.code.as_ref().map(|c| c.registers_size).unwrap_or(0),
                 m.code.as_ref().map(|c| c.insns.len()).unwrap_or(0)
             );
         }
     }
+    Ok(())
 }

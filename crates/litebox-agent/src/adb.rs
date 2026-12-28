@@ -39,11 +39,19 @@ pub fn find_adb() -> Result<PathBuf, AdbError> {
 }
 
 fn ensure_server(adb: &PathBuf) {
-    let _ = Command::new(adb).arg("start-server").stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let _ = Command::new(adb)
+        .arg("start-server")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 /// Run adb with a hard timeout; kills the process if it overruns.
-pub fn run(adb: &PathBuf, args: &[String], timeout: Duration) -> Result<(i32, String, String), AdbError> {
+pub fn run(
+    adb: &PathBuf,
+    args: &[String],
+    timeout: Duration,
+) -> Result<(i32, String, String), AdbError> {
     ensure_server(adb);
     let mut child = Command::new(adb)
         .args(args)
@@ -108,7 +116,9 @@ pub fn devices(adb: &PathBuf) -> Result<Json, AdbError> {
             continue;
         }
         let mut parts = line.split_whitespace();
-        let (Some(serial), Some(state)) = (parts.next(), parts.next()) else { continue };
+        let (Some(serial), Some(state)) = (parts.next(), parts.next()) else {
+            continue;
+        };
         list.push(Json::obj(vec![
             ("serial", Json::str(serial)),
             ("state", Json::str(state)),
@@ -116,11 +126,19 @@ pub fn devices(adb: &PathBuf) -> Result<Json, AdbError> {
     }
     Ok(Json::obj(vec![
         ("devices", Json::Arr(list)),
-        ("hint", Json::str("pass {serial} to target a device; default = first connected")),
+        (
+            "hint",
+            Json::str("pass {serial} to target a device; default = first connected"),
+        ),
     ]))
 }
 
-pub fn shell(adb: &PathBuf, serial: Option<&str>, cmd: &str, timeout: Duration) -> Result<Json, AdbError> {
+pub fn shell(
+    adb: &PathBuf,
+    serial: Option<&str>,
+    cmd: &str,
+    timeout: Duration,
+) -> Result<Json, AdbError> {
     let mut args = serial_arg(serial)?;
     args.push("shell".to_string());
     args.push(cmd.to_string());
@@ -132,7 +150,12 @@ pub fn shell(adb: &PathBuf, serial: Option<&str>, cmd: &str, timeout: Duration) 
     ]))
 }
 
-pub fn install(adb: &PathBuf, serial: Option<&str>, path: &str, reinstall: bool) -> Result<Json, AdbError> {
+pub fn install(
+    adb: &PathBuf,
+    serial: Option<&str>,
+    path: &str,
+    reinstall: bool,
+) -> Result<Json, AdbError> {
     let mut args = serial_arg(serial)?;
     if reinstall {
         args.push("-r".to_string());
@@ -144,7 +167,10 @@ pub fn install(adb: &PathBuf, serial: Option<&str>, path: &str, reinstall: bool)
     Ok(Json::obj(vec![
         ("success", Json::Bool(success)),
         ("code", Json::num(code as f64)),
-        ("output", Json::str(format!("{}{}", out, err).trim().to_string())),
+        (
+            "output",
+            Json::str(format!("{}{}", out, err).trim().to_string()),
+        ),
     ]))
 }
 
@@ -155,7 +181,10 @@ pub fn uninstall(adb: &PathBuf, serial: Option<&str>, package: &str) -> Result<J
     let (code, out, err) = run(adb, &args, Duration::from_secs(60))?;
     Ok(Json::obj(vec![
         ("success", Json::Bool(code == 0 && out.trim() == "Success")),
-        ("output", Json::str(format!("{}{}", out, err).trim().to_string())),
+        (
+            "output",
+            Json::str(format!("{}{}", out, err).trim().to_string()),
+        ),
     ]))
 }
 
@@ -177,7 +206,12 @@ pub fn am_start(adb: &PathBuf, serial: Option<&str>, component: &str) -> Result<
     ]))
 }
 
-pub fn input(adb: &PathBuf, serial: Option<&str>, kind: &str, coords: &[i64]) -> Result<Json, AdbError> {
+pub fn input(
+    adb: &PathBuf,
+    serial: Option<&str>,
+    kind: &str,
+    coords: &[i64],
+) -> Result<Json, AdbError> {
     let mut args = serial_arg(serial)?;
     args.push("shell".to_string());
     let mut cmd = format!("input {kind}");
@@ -235,7 +269,12 @@ pub fn screencap_png(adb: &PathBuf, serial: Option<&str>) -> Result<Vec<u8>, Adb
     Ok(out)
 }
 
-pub fn logcat(adb: &PathBuf, serial: Option<&str>, tail: usize, filter: Option<&str>) -> Result<Json, AdbError> {
+pub fn logcat(
+    adb: &PathBuf,
+    serial: Option<&str>,
+    tail: usize,
+    filter: Option<&str>,
+) -> Result<Json, AdbError> {
     let mut args = serial_arg(serial)?;
     args.push("logcat".to_string());
     args.push("-d".to_string());
@@ -283,27 +322,22 @@ pub struct UiNode {
 }
 
 fn decode_entities(s: &str) -> String {
-    let amp: String = char::from_u32(38).unwrap().to_string();
+    let amp = "&";
     let mut out = s.to_string();
     // numeric references first
     for code in [10u32, 13, 9] {
         let ent = format!("{amp}#{code};");
-        let ch = char::from_u32(code).unwrap().to_string();
+        let ch = char::from_u32(code).unwrap_or('\u{FFFD}').to_string();
         out = out.replace(ent.as_str(), ch.as_str());
     }
     // named references, then the ampersand escape itself last
-    let pairs: [(&str, &str); 4] = [
-        ("lt;", "<"),
-        ("gt;", ">"),
-        ("#34;", "\""),
-        ("apos;", "'"),
-    ];
+    let pairs: [(&str, &str); 4] = [("lt;", "<"), ("gt;", ">"), ("#34;", "\""), ("apos;", "'")];
     for (ent, rep) in pairs {
         let full = format!("{amp}{ent}");
         out = out.replace(full.as_str(), rep);
     }
     let self_ref = format!("{amp}amp;");
-    out = out.replace(self_ref.as_str(), amp.as_str());
+    out = out.replace(self_ref.as_str(), amp);
     out
 }
 
@@ -381,8 +415,18 @@ pub fn parse_ui_xml(xml: &str) -> Vec<UiNode> {
 
 pub fn ui_dump(adb: &PathBuf, serial: Option<&str>) -> Result<Json, AdbError> {
     // uiautomator writes to a device file; cat it back
-    let _ = shell(adb, serial, "rm -f /sdcard/litebox-ui.xml", Duration::from_secs(15));
-    let dump = shell(adb, serial, "uiautomator dump /sdcard/litebox-ui.xml", Duration::from_secs(45))?;
+    let _ = shell(
+        adb,
+        serial,
+        "rm -f /sdcard/litebox-ui.xml",
+        Duration::from_secs(15),
+    );
+    let dump = shell(
+        adb,
+        serial,
+        "uiautomator dump /sdcard/litebox-ui.xml",
+        Duration::from_secs(45),
+    )?;
     let ok = dump.str_field("stdout").unwrap_or("").contains("dumped");
     if !ok {
         return Err(AdbError(format!(

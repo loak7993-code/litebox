@@ -21,7 +21,10 @@ pub enum Value {
 
 impl Value {
     pub fn null() -> Value {
-        Value::R(ObjRef { idx: u32::MAX, gen: 0 })
+        Value::R(ObjRef {
+            idx: u32::MAX,
+            gen: 0,
+        })
     }
     pub fn is_null(&self) -> bool {
         matches!(self, Value::R(r) if r.idx == u32::MAX)
@@ -65,7 +68,10 @@ impl Value {
     pub fn as_ref(&self) -> ObjRef {
         match self {
             Value::R(r) => *r,
-            _ => ObjRef { idx: u32::MAX, gen: 0 },
+            _ => ObjRef {
+                idx: u32::MAX,
+                gen: 0,
+            },
         }
     }
     /// Truthiness per Dalvik: only the low 8 bits of the value matter for
@@ -82,7 +88,10 @@ impl Value {
     }
 }
 
-pub const NULL: Value = Value::R(ObjRef { idx: u32::MAX, gen: 0 });
+pub const NULL: Value = Value::R(ObjRef {
+    idx: u32::MAX,
+    gen: 0,
+});
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrimKind {

@@ -91,8 +91,13 @@ impl EventBus {
     /// All records with seq >= cursor (oldest first). Returns new cursor:
     /// pass the returned cursor back to continue exactly where you left off.
     pub fn take_after(&self, cursor: u64, max: usize) -> (Vec<EventRecord>, u64) {
-        let out: Vec<EventRecord> =
-            self.ring.iter().filter(|r| r.seq >= cursor).take(max).cloned().collect();
+        let out: Vec<EventRecord> = self
+            .ring
+            .iter()
+            .filter(|r| r.seq >= cursor)
+            .take(max)
+            .cloned()
+            .collect();
         let new_cursor = out.last().map(|r| r.seq + 1).unwrap_or(cursor);
         (out, new_cursor)
     }

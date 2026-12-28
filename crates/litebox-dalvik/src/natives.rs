@@ -3,14 +3,15 @@
 //! receive a NULL object. Registration happens at framework boot, before any
 //! dex class is loaded.
 
-use crate::errors::ThrowSpec;
 use crate::env::Env;
+use crate::errors::ThrowSpec;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 pub type NativeResult = Result<crate::value::Value, ThrowSpec>;
-pub type NativeFn =
-    Arc<dyn Fn(&mut Env, crate::value::Value, &[crate::value::Value]) -> NativeResult + Send + Sync>;
+pub type NativeFn = Arc<
+    dyn Fn(&mut Env, crate::value::Value, &[crate::value::Value]) -> NativeResult + Send + Sync,
+>;
 
 #[derive(Clone)]
 struct NativeEntry {

@@ -11,19 +11,19 @@
 //! register box is not a root yet), so allocation helpers only set
 //! `gc_pending`; the run loops drain it between instructions.
 
+use crate::classes::zero_for;
 use crate::classes::{ClassKind, Registry, Target, ACC_ENUM};
 use crate::debug::{DebugState, PauseReason};
 use crate::decode_types::{
-    Cond, CmpOp, ConvOp, FieldRef, FillPayload, Ins, MathOp, MethodCode, MethodRef, SwitchTable,
+    CmpOp, Cond, ConvOp, FieldRef, FillPayload, Ins, MathOp, MethodCode, MethodRef, SwitchTable,
 };
+use crate::env::Env;
 use crate::errors::{JavaExn, ThrowSpec, VmFault};
 use crate::heap::{ArrayKind, Heap, ObjectData};
 use crate::tasks::{Frame, TaskSet, TaskState};
-use crate::classes::zero_for;
 use crate::value::{narrow, ObjRef, PrimKind, Value, NULL};
 use litebox_core::config::PauseOn;
 use litebox_core::{EventBus, EventLevel, Rng, SandboxFs, Screen, VmClock};
-use crate::env::Env;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -158,7 +158,9 @@ impl Machine {
             }
             self.string_intern.remove(s);
         }
-        let r = self.heap.alloc(ObjectData::Str(s.into()), (s.len() + 24) as u32);
+        let r = self
+            .heap
+            .alloc(ObjectData::Str(s.into()), (s.len() + 24) as u32);
         self.string_intern.insert(s.to_string(), r);
         self.stats.allocations += 1;
         self.request_gc();
@@ -201,9 +203,13 @@ impl Machine {
     pub fn alloc_instance(&mut self, class_id: u32) -> Result<ObjRef, VmFault> {
         let slots = self.registry.instance_slots(class_id);
         let fields = vec![Value::U; slots.max(1)].into_boxed_slice();
-        let r = self
-            .heap
-            .alloc(ObjectData::Instance { class: class_id, fields }, 64 + slots as u32 * 16);
+        let r = self.heap.alloc(
+            ObjectData::Instance {
+                class: class_id,
+                fields,
+            },
+            64 + slots as u32 * 16,
+        );
         self.stats.allocations += 1;
         self.request_gc();
         Ok(r)
@@ -215,11 +221,10 @@ impl Machine {
             .registry
             .ensure_class(tid)
             .map_err(|e| ThrowSpec::new("Ljava/lang/NoClassDefFoundError;", e.to_string()))?;
-        self.init_class(cid)
-            .map_err(|e| match e {
-                VmFault::Java(j) => ThrowSpec::new(&j.class_desc, self.exn_message(&j)),
-                VmFault::Vm(m) => ThrowSpec::new("Ljava/lang/VmError;", m),
-            })?;
+        self.init_class(cid).map_err(|e| match e {
+            VmFault::Java(j) => ThrowSpec::new(&j.class_desc, self.exn_message(&j)),
+            VmFault::Vm(m) => ThrowSpec::new("Ljava/lang/VmError;", m),
+        })?;
         self.alloc_instance(cid)
             .map_err(|e| ThrowSpec::new("Ljava/lang/VmError;", e.to_string()))
     }
@@ -232,8 +237,10 @@ impl Machine {
         let mut cur = Some(cid);
         while let Some(c) = cur {
             let cls = &self.registry.classes[c as usize];
-            if let Some(f) =
-                cls.instance_fields.iter().find(|f| self.registry.name_str(f.name) == name)
+            if let Some(f) = cls
+                .instance_fields
+                .iter()
+                .find(|f| self.registry.name_str(f.name) == name)
             {
                 let fields = match self.heap.get(obj) {
                     Some(ObjectData::Instance { fields, .. }) => fields,
@@ -255,8 +262,10 @@ impl Machine {
         let mut cur = Some(cid);
         while let Some(c) = cur {
             let cls = &self.registry.classes[c as usize];
-            if let Some(f) =
-                cls.instance_fields.iter().find(|f| self.registry.name_str(f.name) == name)
+            if let Some(f) = cls
+                .instance_fields
+                .iter()
+                .find(|f| self.registry.name_str(f.name) == name)
             {
                 slot = Some(f.slot);
                 break;
@@ -299,8 +308,9 @@ impl Machine {
             for f in task.stack.iter().rev() {
                 let me = self.registry.method_at(f.method);
                 let cls = self.registry.class_name(f.class_id).to_string();
-                let mn =
-                    me.map(|m| self.registry.name_str(m.name).to_string()).unwrap_or_default();
+                let mn = me
+                    .map(|m| self.registry.name_str(m.name).to_string())
+                    .unwrap_or_default();
                 frames.push(crate::heap::ExFrame {
                     class_name: cls,
                     method_name: mn,
@@ -309,7 +319,11 @@ impl Machine {
             }
         }
         self.heap.exception_frames.insert(obj.idx, frames.clone());
-        Ok(JavaExn { obj, class_desc: spec.class.clone(), frames })
+        Ok(JavaExn {
+            obj,
+            class_desc: spec.class.clone(),
+            frames,
+        })
     }
 
     pub fn fault_to_spec(&self, e: &VmFault) -> ThrowSpec {
@@ -391,7 +405,10 @@ impl Machine {
             _ => PrimKind::I,
         });
         let r = self.heap.alloc(
-            ObjectData::Array { kind, data: vec![fill; len].into_boxed_slice() },
+            ObjectData::Array {
+                kind,
+                data: vec![fill; len].into_boxed_slice(),
+            },
             (32 + len * 16) as u32,
         );
         self.stats.allocations += 1;
@@ -402,8 +419,11 @@ impl Machine {
     pub fn make_byte_array(&mut self, bytes: &[u8]) -> Value {
         let r = self.alloc_array(ArrayKind::Ints, bytes.len());
         if let Some(ObjectData::Array { data, .. }) = self.heap.get_mut(r) {
-            *data =
-                bytes.iter().map(|&b| Value::I(b as i32)).collect::<Vec<_>>().into_boxed_slice();
+            *data = bytes
+                .iter()
+                .map(|&b| Value::I(b as i32))
+                .collect::<Vec<_>>()
+                .into_boxed_slice();
         }
         Value::R(r)
     }
@@ -413,7 +433,10 @@ impl Machine {
             return None;
         }
         match self.heap.get(v.as_ref()) {
-            Some(ObjectData::Array { kind: ArrayKind::Ints, data }) => Some(
+            Some(ObjectData::Array {
+                kind: ArrayKind::Ints,
+                data,
+            }) => Some(
                 data.iter()
                     .map(|x| match x {
                         Value::I(i) => *i as u8,
@@ -474,7 +497,10 @@ impl Machine {
                 }
             }
             let nid = self.registry.intern_name("<clinit>");
-            let clinit = self.registry.classes[class_id as usize].dmap.get(&(nid, 0)).copied();
+            let clinit = self.registry.classes[class_id as usize]
+                .dmap
+                .get(&(nid, 0))
+                .copied();
             if let Some(gidx) = clinit {
                 self.stats.class_inits += 1;
                 self.run_method_to_completion(class_id, gidx, Vec::new())?;
@@ -483,7 +509,11 @@ impl Machine {
             if is_enum {
                 let cls_name = self.registry.class_name(class_id).to_string();
                 let mut consts: Vec<(usize, String, u32)> = Vec::new();
-                for (i, s) in self.registry.classes[class_id as usize].statics.iter().enumerate() {
+                for (i, s) in self.registry.classes[class_id as usize]
+                    .statics
+                    .iter()
+                    .enumerate()
+                {
                     if self.registry.type_str(s.desc) == cls_name {
                         consts.push((i, self.registry.name_str(s.name).to_string(), i as u32));
                     }
@@ -515,8 +545,7 @@ impl Machine {
             EV::Null => NULL,
             EV::Enum(_) | EV::MethodType(_) | EV::Field(_) | EV::Method(_) => NULL,
             EV::Array(items) => {
-                let vals: Vec<Value> =
-                    items.iter().map(|e| self.enc_to_value(e, _dex)).collect();
+                let vals: Vec<Value> = items.iter().map(|e| self.enc_to_value(e, _dex)).collect();
                 let r = self.alloc_array(ArrayKind::Refs, vals.len());
                 if let Some(ObjectData::Array { data, .. }) = self.heap.get_mut(r) {
                     *data = vals.into_boxed_slice();
@@ -577,9 +606,9 @@ impl Machine {
                     .ok_or_else(|| VmFault::Vm("abstract method invoked".into()))?;
                 let nregs = code.registers_size as usize;
                 let mut regs = vec![Value::U; nregs.max(1)].into_boxed_slice();
-                let mut slot: i64 =
-                    nregs as i64 - (entry.params.iter().sum::<u8>() as i64)
-                        - if entry.is_static { 0 } else { 1 };
+                let mut slot: i64 = nregs as i64
+                    - (entry.params.iter().sum::<u8>() as i64)
+                    - if entry.is_static { 0 } else { 1 };
                 if slot < 0 {
                     return Err(VmFault::Vm("ins_size smaller than args".into()));
                 }
@@ -591,7 +620,10 @@ impl Machine {
                     regs[slot as usize] = args.get(i).copied().unwrap_or(Value::U);
                     slot += w as i64;
                 }
-                self.tasks.task_mut(task).unwrap().stack.push(Frame {
+                let Some(t) = self.tasks.task_mut(task) else {
+                    return Err(VmFault::Vm("task missing".into()));
+                };
+                t.stack.push(Frame {
                     method: gidx,
                     code,
                     pc: 0,
@@ -600,7 +632,11 @@ impl Machine {
                 });
                 Ok(())
             }
-            Target::Native { class, name, shorty } => {
+            Target::Native {
+                class,
+                name,
+                shorty,
+            } => {
                 let desc = self.registry.class_name(*class).to_string();
                 let nname = self.registry.name_str(*name).to_string();
                 let nshorty = self.registry.shorty_str(*shorty).to_string();
@@ -613,14 +649,18 @@ impl Machine {
                     .lookup(&desc, &nname, &nshorty)
                     .map(|(f, _)| f.clone())
                     .ok_or_else(|| {
-                        VmFault::Vm(format!(
-                            "native not registered: {desc}.{nname}{nshorty}"
-                        ))
+                        VmFault::Vm(format!("native not registered: {desc}.{nname}{nshorty}"))
                     })?;
                 self.stats.native_calls += 1;
                 let mut env = Env { m: self };
-                let result = f(&mut env, if entry.is_static { NULL } else { this }, &full_args);
-                let t = env.m.tasks.task_mut(task).unwrap();
+                let result = f(
+                    &mut env,
+                    if entry.is_static { NULL } else { this },
+                    &full_args,
+                );
+                let Some(t) = env.m.tasks.task_mut(task) else {
+                    return Err(VmFault::Vm("task missing".into()));
+                };
                 match result {
                     Ok(v) => t.pending_result = Some(v),
                     Err(spec) => {
@@ -660,7 +700,10 @@ impl Machine {
         self.ensure_main_task();
         let tid = self.registry.intern_type(class_desc);
         let named_cid = self.registry.ensure_class(tid).map_err(|e| {
-            self.blocking_exn(ThrowSpec::new("Ljava/lang/NoClassDefFoundError;", e.to_string()))
+            self.blocking_exn(ThrowSpec::new(
+                "Ljava/lang/NoClassDefFoundError;",
+                e.to_string(),
+            ))
         })?;
         self.init_class(named_cid)
             .map_err(|e| self.blocking_exn(self.fault_to_spec(&e)))?;
@@ -728,7 +771,10 @@ impl Machine {
         self.ensure_main_task();
         let tid = self.registry.intern_type(class_desc);
         let named_cid = self.registry.ensure_class(tid).map_err(|e| {
-            self.blocking_exn(ThrowSpec::new("Ljava/lang/NoClassDefFoundError;", e.to_string()))
+            self.blocking_exn(ThrowSpec::new(
+                "Ljava/lang/NoClassDefFoundError;",
+                e.to_string(),
+            ))
         })?;
         self.init_class(named_cid)
             .map_err(|e| self.blocking_exn(self.fault_to_spec(&e)))?;
@@ -750,15 +796,22 @@ impl Machine {
             (
                 cls.dmap.get(&(nid, slots)).copied(),
                 cls.vmap.get(&(nid, sid)).copied(),
-                cls.dmap.iter().take(12).map(|(k, _)| *k).collect::<Vec<_>>(),
-                cls.vmap.iter().take(12).map(|(k, _)| *k).collect::<Vec<_>>(),
+                cls.dmap
+                    .iter()
+                    .take(12)
+                    .map(|(k, _)| *k)
+                    .collect::<Vec<_>>(),
+                cls.vmap
+                    .iter()
+                    .take(12)
+                    .map(|(k, _)| *k)
+                    .collect::<Vec<_>>(),
             )
         };
         let gidx = dmap_hit.or(vmap_hit);
         let gidx = match gidx {
             Some(g) => g,
             None => {
-                
                 return Err(self.blocking_exn(ThrowSpec::new(
                     "Ljava/lang/NoSuchMethodError;",
                     format!("{class_desc}.{method}{shorty}"),
@@ -770,16 +823,12 @@ impl Machine {
         self.invoke_global(task, gidx, this, args)
             .map_err(|e| match e {
                 VmFault::Java(exn) => exn,
-                VmFault::Vm(m) => {
-                    self.blocking_exn(ThrowSpec::new("Ljava/lang/VmError;", m))
-                }
+                VmFault::Vm(m) => self.blocking_exn(ThrowSpec::new("Ljava/lang/VmError;", m)),
             })?;
         match self.run_to_depth(task, depth) {
             Control::Done(v) => Ok(v),
             Control::Java(exn) => Err(exn),
-            Control::Fault(m) => {
-                Err(self.blocking_exn(ThrowSpec::new("Ljava/lang/VmError;", m)))
-            }
+            Control::Fault(m) => Err(self.blocking_exn(ThrowSpec::new("Ljava/lang/VmError;", m))),
             Control::Paused(reason) => Err(self.blocking_exn(ThrowSpec::new(
                 "Ljava/lang/VmError;",
                 format!("debugger pause inside nested call: {reason:?}"),
@@ -792,7 +841,10 @@ impl Machine {
         match self.raise(&spec) {
             Ok(e) => e,
             Err(_) => JavaExn {
-                obj: crate::value::ObjRef { idx: crate::heap::NULL_IDX, gen: 0 },
+                obj: crate::value::ObjRef {
+                    idx: crate::heap::NULL_IDX,
+                    gen: 0,
+                },
                 class_desc: spec.class,
                 frames: Vec::new(),
             },
@@ -823,7 +875,9 @@ impl Machine {
             Control::Done(v) => Ok(v),
             Control::Java(exn) => Err(VmFault::Java(exn)),
             Control::Fault(m) => Err(VmFault::Vm(m)),
-            Control::Paused(reason) => Err(VmFault::Vm(format!("debugger pause inside class init: {reason:?}"))),
+            Control::Paused(reason) => Err(VmFault::Vm(format!(
+                "debugger pause inside class init: {reason:?}"
+            ))),
         }
     }
 
@@ -842,7 +896,11 @@ impl Machine {
                 }
             };
             if stack_len <= depth {
-                let v = self.tasks.task_mut(task).unwrap().pending_result.take().unwrap_or(NULL);
+                let v = self
+                    .tasks
+                    .task_mut(task)
+                    .and_then(|t| t.pending_result.take())
+                    .unwrap_or(NULL);
                 return Control::Done(v);
             }
             if self.tasks.task(task).map(|t| t.state) != Some(TaskState::Runnable) {
@@ -851,7 +909,10 @@ impl Machine {
             // debugger checks apply inside debuggable calls too
             if self.debug.check_break(frame_method, frame_pc) {
                 self.debug.paused = true;
-                let reason = PauseReason::Breakpoint { method: frame_method, pc: frame_pc };
+                let reason = PauseReason::Breakpoint {
+                    method: frame_method,
+                    pc: frame_pc,
+                };
                 self.debug.last_reason = Some(reason.clone());
                 return Control::Paused(reason);
             }
@@ -887,12 +948,17 @@ impl Machine {
         let now = self.clock.now_us();
         let task_ids: Vec<u32> = self.tasks.tasks.iter().flatten().map(|t| t.id).collect();
         for id in task_ids {
-            let Some(t) = self.tasks.task_mut(id) else { continue };
+            let Some(t) = self.tasks.task_mut(id) else {
+                continue;
+            };
             match t.state {
                 TaskState::Sleeping { until_us } if until_us <= now => {
                     t.state = TaskState::Runnable;
                 }
-                TaskState::WaitNotify { obj, until_us: Some(u) } if u <= now => {
+                TaskState::WaitNotify {
+                    obj,
+                    until_us: Some(u),
+                } if u <= now => {
                     t.state = TaskState::Runnable;
                     if let Some(m) = self.tasks.monitors.get_mut(&obj) {
                         if m.owner.is_none() {
@@ -930,11 +996,21 @@ impl Machine {
         loop {
             if !self.scheduler_tick() {
                 let alive = self.tasks.live_count();
-                let done =
-                    self.tasks.tasks.iter().flatten().filter(|t| t.state == TaskState::Done).count();
-                return RunOutcome::Settled { alive, blocked: alive.saturating_sub(done) };
+                let done = self
+                    .tasks
+                    .tasks
+                    .iter()
+                    .flatten()
+                    .filter(|t| t.state == TaskState::Done)
+                    .count();
+                return RunOutcome::Settled {
+                    alive,
+                    blocked: alive.saturating_sub(done),
+                };
             }
-            let Some(task) = self.tasks.pick_next() else { continue };
+            let Some(task) = self.tasks.pick_next() else {
+                continue;
+            };
             self.tasks.current_hint = task;
             self.stats.task_switches += 1;
             let budget = if self.debug.step_remaining > 0 {
@@ -964,7 +1040,10 @@ impl Machine {
         self.log_data(
             EventLevel::Error,
             "dalvik",
-            &format!("uncaught exception in task {task}: {} {}", exn.class_desc, msg),
+            &format!(
+                "uncaught exception in task {task}: {} {}",
+                exn.class_desc, msg
+            ),
             litebox_json::Json::obj(vec![
                 ("task", litebox_json::Json::u32n(task)),
                 ("class", litebox_json::Json::str(exn.class_desc.clone())),
@@ -994,9 +1073,7 @@ impl Machine {
         self.tasks.current_hint = task;
         while budget > 0 {
             budget -= 1;
-            if self.max_instructions > 0
-                && self.debug.instruction_count >= self.max_instructions
-            {
+            if self.max_instructions > 0 && self.debug.instruction_count >= self.max_instructions {
                 self.debug.paused = true;
                 self.debug.last_reason = Some(PauseReason::Budget);
                 return RunOutcome::Paused(PauseReason::Budget);
@@ -1011,45 +1088,72 @@ impl Machine {
                     Err(uncaught) => {
                         self.death_by_uncaught(task, &uncaught);
                         self.debug.paused = true;
-                        self.debug.last_reason = Some(PauseReason::Uncaught {
+                        let reason = PauseReason::Uncaught {
                             class_desc: uncaught.class_desc.clone(),
                             message: self.exn_message(&uncaught),
                             task,
-                        });
-                        return RunOutcome::Paused(self.debug.last_reason.clone().unwrap());
+                        };
+                        self.debug.last_reason = Some(reason.clone());
+                        return RunOutcome::Paused(reason);
                     }
                 }
             }
             let Some(t) = self.tasks.task(task) else {
-                return RunOutcome::Settled { alive: 0, blocked: 0 };
+                return RunOutcome::Settled {
+                    alive: 0,
+                    blocked: 0,
+                };
             };
             match t.state {
                 TaskState::Done => {
-                    return RunOutcome::Settled { alive: 0, blocked: 0 };
+                    return RunOutcome::Settled {
+                        alive: 0,
+                        blocked: 0,
+                    };
                 }
                 TaskState::Runnable => {}
-                _ => return RunOutcome::Settled { alive: 1, blocked: 1 },
+                _ => {
+                    return RunOutcome::Settled {
+                        alive: 1,
+                        blocked: 1,
+                    }
+                }
             }
             if t.stack.is_empty() {
-                let t = self.tasks.task_mut(task).unwrap();
-                t.state = TaskState::Done;
-                return RunOutcome::Settled { alive: 0, blocked: 0 };
+                if let Some(t) = self.tasks.task_mut(task) {
+                    t.state = TaskState::Done;
+                }
+                return RunOutcome::Settled {
+                    alive: 0,
+                    blocked: 0,
+                };
             }
             // debugger checks before executing
             let (frame_method, frame_pc) = {
-                let f = t.stack.last().unwrap();
+                let Some(f) = t.stack.last() else {
+                    return RunOutcome::Settled {
+                        alive: 0,
+                        blocked: 0,
+                    };
+                };
                 (f.method, f.pc as u32)
             };
             if self.debug.paused {
                 return RunOutcome::Paused(
-                    self.debug.last_reason.clone().unwrap_or(PauseReason::Manual),
+                    self.debug
+                        .last_reason
+                        .clone()
+                        .unwrap_or(PauseReason::Manual),
                 );
             }
             if self.debug.check_break(frame_method, frame_pc) {
                 self.debug.paused = true;
-                self.debug.last_reason =
-                    Some(PauseReason::Breakpoint { method: frame_method, pc: frame_pc });
-                return RunOutcome::Paused(self.debug.last_reason.clone().unwrap());
+                let reason = PauseReason::Breakpoint {
+                    method: frame_method,
+                    pc: frame_pc,
+                };
+                self.debug.last_reason = Some(reason.clone());
+                return RunOutcome::Paused(reason);
             }
             if self.debug.step_remaining > 0 {
                 self.debug.step_remaining -= 1;
@@ -1062,12 +1166,20 @@ impl Machine {
             match self.step_one(task) {
                 Ok(()) => {}
                 Err(StepErr::Yield) => {
-                    return RunOutcome::Settled { alive: 1, blocked: 1 };
+                    return RunOutcome::Settled {
+                        alive: 1,
+                        blocked: 1,
+                    };
                 }
                 Err(StepErr::Fault(m)) => {
-                    self.log(EventLevel::Error, "dalvik", &format!("vm fault task {task}: {m}"));
-                    let t = self.tasks.task_mut(task).unwrap();
-                    t.state = TaskState::Done;
+                    self.log(
+                        EventLevel::Error,
+                        "dalvik",
+                        &format!("vm fault task {task}: {m}"),
+                    );
+                    if let Some(t) = self.tasks.task_mut(task) {
+                        t.state = TaskState::Done;
+                    }
                     return RunOutcome::Faulted(m, task);
                 }
                 Err(StepErr::Java(exn)) => {
@@ -1075,28 +1187,33 @@ impl Machine {
                     if pause_here {
                         self.debug.paused = true;
                         let msg = self.exn_message(&exn);
-                        self.debug.last_reason = Some(PauseReason::Throw {
+                        let reason = PauseReason::Throw {
                             class_desc: exn.class_desc.clone(),
                             message: msg,
-                        });
+                        };
+                        self.debug.last_reason = Some(reason.clone());
                         self.pending_throw = Some(exn);
-                        return RunOutcome::Paused(self.debug.last_reason.clone().unwrap());
+                        return RunOutcome::Paused(reason);
                     }
                     if let Err(uncaught) = self.handle_throw(task, exn) {
                         self.death_by_uncaught(task, &uncaught);
                         let msg = self.exn_message(&uncaught);
                         self.debug.paused = true;
-                        self.debug.last_reason = Some(PauseReason::Uncaught {
+                        let reason = PauseReason::Uncaught {
                             class_desc: uncaught.class_desc.clone(),
                             message: msg,
                             task,
-                        });
-                        return RunOutcome::Paused(self.debug.last_reason.clone().unwrap());
+                        };
+                        self.debug.last_reason = Some(reason.clone());
+                        return RunOutcome::Paused(reason);
                     }
                 }
             }
         }
-        RunOutcome::Settled { alive: 1, blocked: 0 }
+        RunOutcome::Settled {
+            alive: 1,
+            blocked: 0,
+        }
     }
 
     fn step_one(&mut self, task: u32) -> Result<(), StepErr> {
@@ -1114,13 +1231,17 @@ impl Machine {
         let code = frame.code.clone();
         let pc = frame.pc;
         let depth = t.stack.len(); // the executing frame's position (1-based)
-        let pending = self.tasks.task_mut(task).unwrap().pending_result.take();
+        let Some(t) = self.tasks.task_mut(task) else {
+            return Err(StepErr::Fault("task gone".into()));
+        };
+        let pending = t.pending_result.take();
+        let Some(frame) = t.stack.last_mut() else {
+            return Err(StepErr::Fault("empty stack".into()));
+        };
+        let regs = std::mem::take(&mut frame.regs);
         self.debug.instruction_count += 1;
         self.stats.instructions += 1;
 
-        let regs = std::mem::take(
-            &mut self.tasks.task_mut(task).unwrap().stack.last_mut().unwrap().regs,
-        );
         let (regs, result) = self.dispatch(task, class_id, &code, regs, pc, pending);
         // Put registers back into the frame they came from. Position-based:
         // the owning frame sat at index depth-1. After an invoke push the
@@ -1140,11 +1261,12 @@ impl Machine {
         match result {
             Ok(flow) => match flow {
                 Flow::Next(n) | Flow::Jump(n) => {
-                    let t = self.tasks.task_mut(task).unwrap();
-                    if t.stack.len() >= depth {
-                        let f = &mut t.stack[depth - 1];
-                        if Arc::ptr_eq(&f.code, &code_clone) && f.method == method {
-                            f.pc = n;
+                    if let Some(t) = self.tasks.task_mut(task) {
+                        if t.stack.len() >= depth {
+                            let f = &mut t.stack[depth - 1];
+                            if Arc::ptr_eq(&f.code, &code_clone) && f.method == method {
+                                f.pc = n;
+                            }
                         }
                     }
                     Ok(())
@@ -1178,7 +1300,9 @@ impl Machine {
             }
         };
         loop {
-            let Some(t) = self.tasks.task_mut(task) else { return Err(exn.clone()) };
+            let Some(t) = self.tasks.task_mut(task) else {
+                return Err(exn.clone());
+            };
             let Some(frame) = t.stack.last() else {
                 t.state = TaskState::Done;
                 t.death_exn = Some(exn.clone());
@@ -1212,8 +1336,9 @@ impl Machine {
             }
             if let Some(handler_pc) = caught {
                 t.thrown = Some(Value::R(exn.obj));
-                let f = t.stack.last_mut().unwrap();
-                f.pc = handler_pc;
+                if let Some(f) = t.stack.last_mut() {
+                    f.pc = handler_pc;
+                }
                 return Ok(());
             }
             // pop and continue in the caller
@@ -1272,14 +1397,20 @@ impl Machine {
                 Ok(Flow::Next(next))
             }
             Ins::MoveException { dst } => {
-                let v = self.tasks.task_mut(task).and_then(|t| t.thrown.take()).unwrap_or(NULL);
+                let v = self
+                    .tasks
+                    .task_mut(task)
+                    .and_then(|t| t.thrown.take())
+                    .unwrap_or(NULL);
                 regs[*dst as usize] = v;
                 Ok(Flow::Next(next))
             }
             Ins::Return { reg, .. } => {
                 let v = regs[*reg as usize];
-                self.tasks.task_mut(task).unwrap().pending_result = Some(v);
-                let t = self.tasks.task_mut(task).unwrap();
+                let Some(t) = self.tasks.task_mut(task) else {
+                    return (regs, Err(DispatchErr::Fault("task gone".into())));
+                };
+                t.pending_result = Some(v);
                 t.stack.pop();
                 if let Some(caller) = t.stack.last_mut() {
                     caller.pc += 1;
@@ -1287,8 +1418,10 @@ impl Machine {
                 Ok(Flow::Return)
             }
             Ins::ReturnVoid => {
-                self.tasks.task_mut(task).unwrap().pending_result = Some(NULL);
-                let t = self.tasks.task_mut(task).unwrap();
+                let Some(t) = self.tasks.task_mut(task) else {
+                    return (regs, Err(DispatchErr::Fault("task gone".into())));
+                };
+                t.pending_result = Some(NULL);
                 t.stack.pop();
                 if let Some(caller) = t.stack.last_mut() {
                     caller.pc += 1;
@@ -1334,7 +1467,9 @@ impl Machine {
                                 Some(c) => c,
                                 None => match self.registry.ensure_class(*class) {
                                     Ok(c) => c,
-                                    Err(e) => return (regs, Err(DispatchErr::Fault(e.to_string()))),
+                                    Err(e) => {
+                                        return (regs, Err(DispatchErr::Fault(e.to_string())))
+                                    }
                                 },
                             };
                             if self.registry.subtype(oc, target_cid) {
@@ -1350,7 +1485,9 @@ impl Machine {
                                 )))
                             }
                         }
-                        None => Err(DispatchErr::Spec(ThrowSpec::npe("check-cast on null class"))),
+                        None => Err(DispatchErr::Spec(ThrowSpec::npe(
+                            "check-cast on null class",
+                        ))),
                     }
                 }
             }
@@ -1363,14 +1500,12 @@ impl Machine {
                         Some(oc) => {
                             let target_cid = match self.registry.class_by_type(*class) {
                                 Some(c) => c,
-                                None => {
-                                    match self.registry.ensure_class(*class) {
-                                        Ok(c) => c,
-                                        Err(e) => {
-                                            return (regs, Err(DispatchErr::Fault(e.to_string())))
-                                        }
+                                None => match self.registry.ensure_class(*class) {
+                                    Ok(c) => c,
+                                    Err(e) => {
+                                        return (regs, Err(DispatchErr::Fault(e.to_string())))
                                     }
-                                }
+                                },
                             };
                             if self.registry.subtype(oc, target_cid) {
                                 1
@@ -1394,32 +1529,36 @@ impl Machine {
                             regs[*dst as usize] = Value::I(data.len() as i32);
                             Ok(Flow::Next(next))
                         }
-                        _ => Err(DispatchErr::Spec(ThrowSpec::npe("array-length on non-array"))),
+                        _ => Err(DispatchErr::Spec(ThrowSpec::npe(
+                            "array-length on non-array",
+                        ))),
                     }
                 }
             }
-            Ins::NewInstance { dst, class } => {
-                match self.init_class_for(*class) {
-                    Ok(cid) => {
-                        if self.registry.is_abstract_class(cid) || self.registry.is_interface(cid) {
-                            Err(DispatchErr::Spec(ThrowSpec::new(
-                                "Ljava/lang/InstantiationError;",
-                                self.registry.class_name(cid).to_string(),
-                            )))
-                        } else {
-                            match self.alloc_instance(cid) {
-                                Ok(r) => {
-                                    regs[*dst as usize] = Value::R(r);
-                                    Ok(Flow::Next(next))
-                                }
-                                Err(e) => Err(DispatchErr::Fault(e.to_string())),
+            Ins::NewInstance { dst, class } => match self.init_class_for(*class) {
+                Ok(cid) => {
+                    if self.registry.is_abstract_class(cid) || self.registry.is_interface(cid) {
+                        Err(DispatchErr::Spec(ThrowSpec::new(
+                            "Ljava/lang/InstantiationError;",
+                            self.registry.class_name(cid).to_string(),
+                        )))
+                    } else {
+                        match self.alloc_instance(cid) {
+                            Ok(r) => {
+                                regs[*dst as usize] = Value::R(r);
+                                Ok(Flow::Next(next))
                             }
+                            Err(e) => Err(DispatchErr::Fault(e.to_string())),
                         }
                     }
-                    Err(e) => Err(e),
                 }
-            }
-            Ins::NewArray { dst, len, elem_desc } => {
+                Err(e) => Err(e),
+            },
+            Ins::NewArray {
+                dst,
+                len,
+                elem_desc,
+            } => {
                 let l = regs[*len as usize].as_i32();
                 if l < 0 {
                     Err(DispatchErr::Spec(ThrowSpec::new(
@@ -1433,7 +1572,11 @@ impl Machine {
                     Ok(Flow::Next(next))
                 }
             }
-            Ins::FilledNewArray { regs: rlist, count, elem_desc } => {
+            Ins::FilledNewArray {
+                regs: rlist,
+                count,
+                elem_desc,
+            } => {
                 let kind = array_kind_of_desc(self, *elem_desc);
                 let n = *count as usize;
                 let mut vals = Vec::with_capacity(n);
@@ -1445,7 +1588,9 @@ impl Machine {
                 if let Some(ObjectData::Array { data, .. }) = self.heap.get_mut(arr) {
                     *data = vals.into_boxed_slice();
                 }
-                self.tasks.task_mut(task).unwrap().pending_result = Some(Value::R(arr));
+                if let Some(t) = self.tasks.task_mut(task) {
+                    t.pending_result = Some(Value::R(arr));
+                }
                 Ok(Flow::Next(next))
             }
             Ins::FillArrayData { arr, data } => {
@@ -1470,7 +1615,10 @@ impl Machine {
             Ins::Switch { reg, kind, table } => {
                 let v = regs[*reg as usize].as_i32();
                 let target = match (kind, table.as_ref()) {
-                    (crate::decode_types::SwitchKind::Packed, SwitchTable::Packed { first, targets }) => {
+                    (
+                        crate::decode_types::SwitchKind::Packed,
+                        SwitchTable::Packed { first, targets },
+                    ) => {
                         let idx = (v - *first) as usize;
                         if v >= *first && idx < targets.len() {
                             Some(targets[idx])
@@ -1478,9 +1626,10 @@ impl Machine {
                             None
                         }
                     }
-                    (crate::decode_types::SwitchKind::Sparse, SwitchTable::Sparse { keys, targets }) => {
-                        keys.binary_search(&v).ok().map(|i| targets[i])
-                    }
+                    (
+                        crate::decode_types::SwitchKind::Sparse,
+                        SwitchTable::Sparse { keys, targets },
+                    ) => keys.binary_search(&v).ok().map(|i| targets[i]),
                     _ => None,
                 };
                 match target {
@@ -1500,7 +1649,11 @@ impl Machine {
                         }
                         _ => "Ljava/lang/Throwable;".to_string(),
                     };
-                    Err(DispatchErr::Java(JavaExn { obj, class_desc: desc, frames: Vec::new() }))
+                    Err(DispatchErr::Java(JavaExn {
+                        obj,
+                        class_desc: desc,
+                        frames: Vec::new(),
+                    }))
                 }
             }
             Ins::Goto { target } => Ok(Flow::Jump(*target as usize)),
@@ -1559,12 +1712,27 @@ impl Machine {
                 regs[*dst as usize] = Value::I(r);
                 Ok(Flow::Next(next))
             }
-            Ins::Math { op, wide, float, dst, a, b } => {
+            Ins::Math {
+                op,
+                wide,
+                float,
+                dst,
+                a,
+                b,
+            } => {
                 let (dstv, err) = if *float {
                     if *wide {
-                        math_d(*op, as_double(regs[*a as usize]), as_double(regs[*b as usize]))
+                        math_d(
+                            *op,
+                            as_double(regs[*a as usize]),
+                            as_double(regs[*b as usize]),
+                        )
                     } else {
-                        math_f(*op, as_float(regs[*a as usize]), as_float(regs[*b as usize]))
+                        math_f(
+                            *op,
+                            as_float(regs[*a as usize]),
+                            as_float(regs[*b as usize]),
+                        )
                     }
                 } else if *wide {
                     math_l(*op, regs[*a as usize].as_i64(), regs[*b as usize].as_i64())
@@ -1589,12 +1757,26 @@ impl Machine {
                     }
                 }
             }
-            Ins::Math2Addr { op, wide, float, a, b } => {
+            Ins::Math2Addr {
+                op,
+                wide,
+                float,
+                a,
+                b,
+            } => {
                 let (dstv, err) = if *float {
                     if *wide {
-                        math_d(*op, as_double(regs[*a as usize]), as_double(regs[*b as usize]))
+                        math_d(
+                            *op,
+                            as_double(regs[*a as usize]),
+                            as_double(regs[*b as usize]),
+                        )
                     } else {
-                        math_f(*op, as_float(regs[*a as usize]), as_float(regs[*b as usize]))
+                        math_f(
+                            *op,
+                            as_float(regs[*a as usize]),
+                            as_float(regs[*b as usize]),
+                        )
                     }
                 } else if *wide {
                     math_l(*op, regs[*a as usize].as_i64(), regs[*b as usize].as_i64())
@@ -1614,7 +1796,12 @@ impl Machine {
                 regs[*dst as usize] = convert(*op, va);
                 Ok(Flow::Next(next))
             }
-            Ins::AGet { elem_desc, dst, arr, idx } => {
+            Ins::AGet {
+                elem_desc,
+                dst,
+                arr,
+                idx,
+            } => {
                 let av = regs[*arr as usize];
                 let iv = regs[*idx as usize].as_i32();
                 if av.is_null() {
@@ -1640,14 +1827,21 @@ impl Machine {
                     }
                 }
             }
-            Ins::APut { elem_desc, src, arr, idx } => {
+            Ins::APut {
+                elem_desc,
+                src,
+                arr,
+                idx,
+            } => {
                 let av = regs[*arr as usize];
                 let iv = regs[*idx as usize].as_i32();
                 if av.is_null() {
                     Err(DispatchErr::Spec(ThrowSpec::npe("aput on null array")))
                 } else {
                     let val = regs[*src as usize];
-                    let narrowed = first_byte_desc(self, *elem_desc).map(|b| narrow(b, val)).unwrap_or(val);
+                    let narrowed = first_byte_desc(self, *elem_desc)
+                        .map(|b| narrow(b, val))
+                        .unwrap_or(val);
                     match self.heap.get_mut(av.as_ref()) {
                         Some(ObjectData::Array { data, .. }) => {
                             if iv < 0 || iv as usize >= data.len() {
@@ -1715,7 +1909,9 @@ impl Machine {
                                             Err(DispatchErr::Fault("field slot oob".into()))
                                         }
                                     }
-                                    _ => Err(DispatchErr::Spec(ThrowSpec::npe("iput on non-object"))),
+                                    _ => {
+                                        Err(DispatchErr::Spec(ThrowSpec::npe("iput on non-object")))
+                                    }
                                 }
                             }
                             crate::classes::FieldTarget::Static { .. } => {
@@ -1751,18 +1947,28 @@ impl Machine {
                         self.registry.set_static(ft, v);
                         Ok(Flow::Next(next))
                     }
-                    crate::classes::FieldTarget::Instance { .. } => Err(DispatchErr::Spec(
-                        ThrowSpec::new("Ljava/lang/IncompatibleClassChangeError;", field_desc_str(self, field)),
-                    )),
+                    crate::classes::FieldTarget::Instance { .. } => {
+                        Err(DispatchErr::Spec(ThrowSpec::new(
+                            "Ljava/lang/IncompatibleClassChangeError;",
+                            field_desc_str(self, field),
+                        )))
+                    }
                 },
                 Err(e) => Err(DispatchErr::Fault(e.to_string())),
             },
-            Ins::Invoke { method: mref, regs: rlist, count } => {
-                let argregs: Vec<u8> =
-                    rlist.iter().take(*count as usize).copied().collect();
+            Ins::Invoke {
+                method: mref,
+                regs: rlist,
+                count,
+            } => {
+                let argregs: Vec<u8> = rlist.iter().take(*count as usize).copied().collect();
                 self.do_invoke(task, mref, &argregs, &regs, class_id, next, code, pc)
             }
-            Ins::InvokeRange { method: mref, start, count } => {
+            Ins::InvokeRange {
+                method: mref,
+                start,
+                count,
+            } => {
                 let argregs: Vec<u8> = (0..*count).map(|i| start.wrapping_add(i)).collect();
                 self.do_invoke(task, mref, &argregs, &regs, class_id, next, code, pc)
             }
@@ -1785,8 +1991,9 @@ impl Machine {
                         }
                         Some(_) => {
                             // cooperative block
-                            let t = self.tasks.task_mut(task).unwrap();
-                            t.state = TaskState::WaitingLock { obj: obj_idx };
+                            if let Some(t) = self.tasks.task_mut(task) {
+                                t.state = TaskState::WaitingLock { obj: obj_idx };
+                            }
                             Err(DispatchErr::Yield)
                         }
                     }
@@ -1818,12 +2025,12 @@ impl Machine {
                         if let Some(w) = waiter {
                             if let Some(m) = self.tasks.monitors.get_mut(&obj_idx) {
                                 m.waiters.remove(0);
+                                m.owner = Some(w);
+                                m.count = 1;
                             }
-                            let t = self.tasks.task_mut(w).unwrap();
-                            t.state = TaskState::Runnable;
-                            let mm = self.tasks.monitors.get_mut(&obj_idx).unwrap();
-                            mm.owner = Some(w);
-                            mm.count = 1;
+                            if let Some(t) = self.tasks.task_mut(w) {
+                                t.state = TaskState::Runnable;
+                            }
                         }
                     }
                     Ok(Flow::Next(next))
@@ -1847,7 +2054,12 @@ impl Machine {
     ) -> Result<Flow, DispatchErr> {
         self.stats.invokes += 1;
         match mref {
-            MethodRef::Direct { dex, method_idx, resolved, .. } => {
+            MethodRef::Direct {
+                dex,
+                method_idx,
+                resolved,
+                ..
+            } => {
                 let gidx = if *resolved != u32::MAX {
                     Ok(*resolved)
                 } else {
@@ -1862,8 +2074,16 @@ impl Machine {
                 }
                 self.invoke_resolved(task, gidx, argregs, regs, next)
             }
-            MethodRef::Virtual { name, shorty, is_interface } => {
-                let this = argregs.first().and_then(|&r| regs.get(r as usize)).copied().unwrap_or(NULL);
+            MethodRef::Virtual {
+                name,
+                shorty,
+                is_interface,
+            } => {
+                let this = argregs
+                    .first()
+                    .and_then(|&r| regs.get(r as usize))
+                    .copied()
+                    .unwrap_or(NULL);
                 if this.is_null() {
                     let cname = self.registry.name_str(*name).to_string();
                     return Err(DispatchErr::Spec(ThrowSpec::npe(format!(
@@ -1874,13 +2094,18 @@ impl Machine {
                 let oc = match self.object_class_of(this) {
                     Some(c) => c,
                     None => {
-                        return Err(DispatchErr::Spec(ThrowSpec::npe("invoke on unresolvable object")))
+                        return Err(DispatchErr::Spec(ThrowSpec::npe(
+                            "invoke on unresolvable object",
+                        )))
                     }
                 };
                 let mut cur = Some(oc);
                 let mut found = None;
                 while let Some(c) = cur {
-                    if let Some(&g) = self.registry.classes[c as usize].vmap.get(&(*name, *shorty)) {
+                    if let Some(&g) = self.registry.classes[c as usize]
+                        .vmap
+                        .get(&(*name, *shorty))
+                    {
                         found = Some(g);
                         break;
                     }
@@ -1909,18 +2134,17 @@ impl Machine {
                             None => {
                                 let nm = self.registry.name_str(*name).to_string();
                                 let sh = self.registry.shorty_str(*shorty).to_string();
-                                let detail = format!(
-                                    "{}.{}({})",
-                                    self.registry.class_name(oc),
-                                    nm,
-                                    sh
-                                );
+                                let detail =
+                                    format!("{}.{}({})", self.registry.class_name(oc), nm, sh);
                                 if self.chain_has_shim(oc) {
                                     return Err(DispatchErr::Spec(ThrowSpec::unsupported(detail)));
                                 }
                                 return Err(DispatchErr::Spec(ThrowSpec::new(
                                     "Ljava/lang/NoSuchMethodError;",
-                                    format!("{detail}{}", if *is_interface { " (interface)" } else { "" }),
+                                    format!(
+                                        "{detail}{}",
+                                        if *is_interface { " (interface)" } else { "" }
+                                    ),
                                 )));
                             }
                         }
@@ -1944,7 +2168,10 @@ impl Machine {
                 let mut cur = Some(super_cid);
                 let mut found = None;
                 while let Some(c) = cur {
-                    if let Some(&g) = self.registry.classes[c as usize].vmap.get(&(*name, *shorty)) {
+                    if let Some(&g) = self.registry.classes[c as usize]
+                        .vmap
+                        .get(&(*name, *shorty))
+                    {
                         found = Some(g);
                         break;
                     }
@@ -1965,9 +2192,9 @@ impl Machine {
                 })?;
                 self.invoke_resolved(task, gidx, argregs, regs, next)
             }
-            MethodRef::Unsupported { op } => Err(DispatchErr::Spec(ThrowSpec::unsupported(format!(
-                "invoke opcode {op:#04x} (polymorphic/custom calls) is not implemented"
-            )))),
+            MethodRef::Unsupported { op } => Err(DispatchErr::Spec(ThrowSpec::unsupported(
+                format!("invoke opcode {op:#04x} (polymorphic/custom calls) is not implemented"),
+            ))),
         }
     }
 
@@ -2005,7 +2232,11 @@ impl Machine {
         let is_static = entry.is_static;
         // walk the register list per parameter slot width
         let val_at = |c: usize| -> Value {
-            argregs.get(c).and_then(|&r| regs.get(r as usize)).copied().unwrap_or(NULL)
+            argregs
+                .get(c)
+                .and_then(|&r| regs.get(r as usize))
+                .copied()
+                .unwrap_or(NULL)
         };
         let mut cursor = 0usize;
         let this = if is_static { NULL } else { val_at(cursor) };
@@ -2039,7 +2270,10 @@ impl Machine {
                     newregs[slot as usize] = args.get(i).copied().unwrap_or(Value::U);
                     slot += w as i64;
                 }
-                self.tasks.task_mut(task).unwrap().stack.push(Frame {
+                let Some(t) = self.tasks.task_mut(task) else {
+                    return Err(DispatchErr::Fault("task gone".into()));
+                };
+                t.stack.push(Frame {
                     method: gidx,
                     code,
                     pc: 0,
@@ -2050,14 +2284,22 @@ impl Machine {
                 // return advances it
                 Ok(Flow::Invoked)
             }
-            Target::Native { class, name, shorty } => {
+            Target::Native {
+                class,
+                name,
+                shorty,
+            } => {
                 let desc = self.registry.class_name(*class).to_string();
                 let nname = self.registry.name_str(*name).to_string();
                 let nshorty = self.registry.shorty_str(*shorty).to_string();
                 let Some((f, _)) = self.registry.natives.lookup(&desc, &nname, &nshorty) else {
                     self.stats.unsupported_calls += 1;
                     let detail = format!("{}({}) via {}", desc, nname, nshorty);
-                    self.log(EventLevel::Warn, "framework", &format!("api not implemented: {detail}"));
+                    self.log(
+                        EventLevel::Warn,
+                        "framework",
+                        &format!("api not implemented: {detail}"),
+                    );
                     return Err(DispatchErr::Spec(ThrowSpec::unsupported(detail)));
                 };
                 let f = f.clone();
@@ -2065,7 +2307,9 @@ impl Machine {
                 let full_args: Vec<Value> = args;
                 let mut env = Env { m: self };
                 let result = f(&mut env, if is_static { NULL } else { this }, &full_args);
-                let t = env.m.tasks.task_mut(task).unwrap();
+                let Some(t) = env.m.tasks.task_mut(task) else {
+                    return Err(DispatchErr::Fault("task gone".into()));
+                };
                 match result {
                     Ok(v) => {
                         t.pending_result = Some(v);
@@ -2090,7 +2334,10 @@ impl Machine {
     fn chain_has_shim(&self, class_id: u32) -> bool {
         let mut cur = Some(class_id);
         while let Some(c) = cur {
-            if matches!(self.registry.classes[c as usize].kind, crate::classes::ClassKind::Shim) {
+            if matches!(
+                self.registry.classes[c as usize].kind,
+                crate::classes::ClassKind::Shim
+            ) {
                 return true;
             }
             cur = self.registry.classes[c as usize].super_id;
@@ -2120,7 +2367,10 @@ impl Machine {
     }
 
     /// Resolve a field reference (cached in the registry).
-    fn field_ref_target(&mut self, field: &FieldRef) -> Result<crate::classes::FieldTarget, VmFault> {
+    fn field_ref_target(
+        &mut self,
+        field: &FieldRef,
+    ) -> Result<crate::classes::FieldTarget, VmFault> {
         match field {
             FieldRef::Unresolved { class, name, desc } => {
                 self.registry.resolve_field(*class, *name, *desc)
@@ -2129,8 +2379,6 @@ impl Machine {
         }
     }
 }
-
-
 
 // ---------- math helpers ----------
 
@@ -2141,15 +2389,35 @@ fn math_i(op: MathOp, a: i32, b: i32) -> (Value, Option<ThrowSpec>) {
         MathOp::Mul => Value::I(a.wrapping_mul(b)),
         MathOp::Div => {
             if b == 0 {
-                return (NULL, Some(ThrowSpec::new("Ljava/lang/ArithmeticException;", "divide by zero")));
+                return (
+                    NULL,
+                    Some(ThrowSpec::new(
+                        "Ljava/lang/ArithmeticException;",
+                        "divide by zero",
+                    )),
+                );
             }
-            Value::I(if a == i32::MIN && b == -1 { a } else { a.wrapping_div(b) })
+            Value::I(if a == i32::MIN && b == -1 {
+                a
+            } else {
+                a.wrapping_div(b)
+            })
         }
         MathOp::Rem => {
             if b == 0 {
-                return (NULL, Some(ThrowSpec::new("Ljava/lang/ArithmeticException;", "divide by zero")));
+                return (
+                    NULL,
+                    Some(ThrowSpec::new(
+                        "Ljava/lang/ArithmeticException;",
+                        "divide by zero",
+                    )),
+                );
             }
-            Value::I(if a == i32::MIN && b == -1 { 0 } else { a.wrapping_rem(b) })
+            Value::I(if a == i32::MIN && b == -1 {
+                0
+            } else {
+                a.wrapping_rem(b)
+            })
         }
         MathOp::And => Value::I(a & b),
         MathOp::Or => Value::I(a | b),
@@ -2168,15 +2436,35 @@ fn math_l(op: MathOp, a: i64, b: i64) -> (Value, Option<ThrowSpec>) {
         MathOp::Mul => Value::L(a.wrapping_mul(b)),
         MathOp::Div => {
             if b == 0 {
-                return (NULL, Some(ThrowSpec::new("Ljava/lang/ArithmeticException;", "divide by zero")));
+                return (
+                    NULL,
+                    Some(ThrowSpec::new(
+                        "Ljava/lang/ArithmeticException;",
+                        "divide by zero",
+                    )),
+                );
             }
-            Value::L(if a == i64::MIN && b == -1 { a } else { a.wrapping_div(b) })
+            Value::L(if a == i64::MIN && b == -1 {
+                a
+            } else {
+                a.wrapping_div(b)
+            })
         }
         MathOp::Rem => {
             if b == 0 {
-                return (NULL, Some(ThrowSpec::new("Ljava/lang/ArithmeticException;", "divide by zero")));
+                return (
+                    NULL,
+                    Some(ThrowSpec::new(
+                        "Ljava/lang/ArithmeticException;",
+                        "divide by zero",
+                    )),
+                );
             }
-            Value::L(if a == i64::MIN && b == -1 { 0 } else { a.wrapping_rem(b) })
+            Value::L(if a == i64::MIN && b == -1 {
+                0
+            } else {
+                a.wrapping_rem(b)
+            })
         }
         MathOp::And => Value::L(a & b),
         MathOp::Or => Value::L(a | b),
@@ -2327,19 +2615,23 @@ fn fill_into(dst: &mut [Value], kind: ArrayKind, width: u16, data: &[u8]) -> boo
                 Value::I((lo | (hi << 8)) as u16 as i32)
             }
             (4, ArrayKind::Floats) => {
-                let b: [u8; 4] = data[k..k + 4].try_into().unwrap();
+                let mut b = [0u8; 4];
+                b.copy_from_slice(&data[k..k + 4]);
                 Value::F(f32::from_le_bytes(b))
             }
             (4, _) => {
-                let b: [u8; 4] = data[k..k + 4].try_into().unwrap();
+                let mut b = [0u8; 4];
+                b.copy_from_slice(&data[k..k + 4]);
                 Value::I(i32::from_le_bytes(b))
             }
             (8, ArrayKind::Doubles) => {
-                let b: [u8; 8] = data[k..k + 8].try_into().unwrap();
+                let mut b = [0u8; 8];
+                b.copy_from_slice(&data[k..k + 8]);
                 Value::D(f64::from_le_bytes(b))
             }
             (8, _) => {
-                let b: [u8; 8] = data[k..k + 8].try_into().unwrap();
+                let mut b = [0u8; 8];
+                b.copy_from_slice(&data[k..k + 8]);
                 Value::L(i64::from_le_bytes(b))
             }
             _ => return false,
@@ -2363,7 +2655,10 @@ fn array_kind_of_desc(vm: &Machine, desc_id: u32) -> ArrayKind {
 
 fn first_byte_desc(vm: &Machine, desc_id: u32) -> Option<u8> {
     let desc = vm.registry.type_str(desc_id);
-    desc.as_bytes().first().copied().filter(|&b| matches!(b, b'Z' | b'B' | b'C' | b'S'))
+    desc.as_bytes()
+        .first()
+        .copied()
+        .filter(|&b| matches!(b, b'Z' | b'B' | b'C' | b'S'))
 }
 
 fn field_desc_str(vm: &Machine, f: &FieldRef) -> String {
@@ -2376,10 +2671,18 @@ fn field_desc_str(vm: &Machine, f: &FieldRef) -> String {
         ),
         FieldRef::Resolved(ft) => match ft {
             crate::classes::FieldTarget::Instance { class_id, slot } => {
-                format!("instance field @{}#{}", vm.registry.class_name(*class_id), slot)
+                format!(
+                    "instance field @{}#{}",
+                    vm.registry.class_name(*class_id),
+                    slot
+                )
             }
             crate::classes::FieldTarget::Static { class_id, index } => {
-                format!("static field @{}#{}", vm.registry.class_name(*class_id), index)
+                format!(
+                    "static field @{}#{}",
+                    vm.registry.class_name(*class_id),
+                    index
+                )
             }
         },
     }
@@ -2393,8 +2696,10 @@ fn patch_direct_resolved(code: &Arc<MethodCode>, pc: usize, gidx: u32) {
     // is the only writer (an inline cache fill on first execution).
     unsafe {
         let code_ref: &mut MethodCode = &mut *ptr;
-        if let Some(Ins::Invoke { method: MethodRef::Direct { resolved, .. }, .. }) =
-            code_ref.insns.get_mut(pc)
+        if let Some(Ins::Invoke {
+            method: MethodRef::Direct { resolved, .. },
+            ..
+        }) = code_ref.insns.get_mut(pc)
         {
             *resolved = gidx;
         }
@@ -2452,15 +2757,20 @@ pub fn sig_to_shorty(sig: &str) -> String {
     if let Some(open) = sig.find('(') {
         let close = sig.find(')').unwrap_or(sig.len());
         let ret = &sig[close + 1..];
-        out.push(ret.chars().next().map(|c| match c {
-            'J' => 'J',
-            'D' => 'D',
-            'V' => 'V',
-            'L' => 'L',
-            '[' => 'L',
-            'I' | 'Z' | 'B' | 'C' | 'S' | 'F' => c,
-            _ => 'I',
-        }).unwrap_or('L'));
+        out.push(
+            ret.chars()
+                .next()
+                .map(|c| match c {
+                    'J' => 'J',
+                    'D' => 'D',
+                    'V' => 'V',
+                    'L' => 'L',
+                    '[' => 'L',
+                    'I' | 'Z' | 'B' | 'C' | 'S' | 'F' => c,
+                    _ => 'I',
+                })
+                .unwrap_or('L'),
+        );
         let chars: Vec<char> = sig[open + 1..close].chars().collect();
         let mut i = 0;
         while i < chars.len() {

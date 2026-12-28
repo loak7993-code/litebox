@@ -3,8 +3,8 @@
 //! Run with: cargo bench -p litebox-dalvik (or --example bench-vm).
 
 use litebox_android::pm::{load_into, PackageManager};
-use litebox_dalvik::{Env, Machine, Value};
 use litebox_core::Config;
+use litebox_dalvik::{Env, Machine, Value};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -42,10 +42,30 @@ fn main() {
     let mut m = Machine::new(&cfg);
     litebox_android::boot(&mut m);
     let pm = PackageManager::new(cfg.packages_dir());
-    let bytes =
-        std::fs::read("/root/litebox/examples/smoke/build/smoke.apk").expect("build smoke apk first");
-    let pkg = pm.install_bytes(&bytes, "bench".into(), 0).unwrap();
-    load_into(&mut m, &pkg).unwrap();
+    let apk = std::env::var_os("LITEBOX_SMOKE_APK")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/smoke/build/smoke.apk")
+        });
+    let Ok(bytes) = std::fs::read(&apk) else {
+        eprintln!(
+            "smoke APK not found at {} — build it with examples/smoke/build.sh or set LITEBOX_SMOKE_APK",
+            apk.display()
+        );
+        std::process::exit(1);
+    };
+    let pkg = match pm.install_bytes(&bytes, "bench".into(), 0) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("failed to install smoke APK: {e}");
+            std::process::exit(1);
+        }
+    };
+    if let Err(e) = load_into(&mut m, &pkg) {
+        eprintln!("failed to load smoke APK: {e}");
+        std::process::exit(1);
+    }
     let main_cls = "Lcom/litebox/smoke/Main;";
 
     // warmup
@@ -53,8 +73,18 @@ fn main() {
     let _ = env.call_static(main_cls, "fib", "(I)I", vec![Value::I(5)]);
     let _ = env;
 
-    println!("litebox interpreter benchmark (v{})", env!("CARGO_PKG_VERSION"));
-    bench("fib(22) recursion", &mut m, main_cls, "fib", "(I)I", vec![Value::I(22)]);
+    println!(
+        "litebox interpreter benchmark (v{})",
+        env!("CARGO_PKG_VERSION")
+    );
+    bench(
+        "fib(22) recursion",
+        &mut m,
+        main_cls,
+        "fib",
+        "(I)I",
+        vec![Value::I(22)],
+    );
     // 10k-element int array
     let arr = m.alloc_array(litebox_dalvik::ArrayKind::Ints, 10_000);
     if let Some(litebox_dalvik::ObjectData::Array { data, .. }) = m.heap.get_mut(arr) {
@@ -62,11 +92,39 @@ fn main() {
             *v = Value::I((i % 100) as i32);
         }
     }
-    bench("sum(array 1..10k)", &mut m, main_cls, "sum", "([I)I", vec![Value::R(arr)]);
+    bench(
+        "sum(array 1..10k)",
+        &mut m,
+        main_cls,
+        "sum",
+        "([I)I",
+        vec![Value::R(arr)],
+    );
     let name = m.make_str("bench");
-    bench("greet (sb chain)", &mut m, main_cls, "greet", "(Ljava/lang/String;)Ljava/lang/String;", vec![name]);
-    bench("wideOps", &mut m, main_cls, "wideOps", "(JJ)J", vec![Value::L(0x1234), Value::L(0x9abc)]);
-    bench("switchDay(3)", &mut m, main_cls, "switchDay", "(I)Ljava/lang/String;", vec![Value::I(3)]);
+    bench(
+        "greet (sb chain)",
+        &mut m,
+        main_cls,
+        "greet",
+        "(Ljava/lang/String;)Ljava/lang/String;",
+        vec![name],
+    );
+    bench(
+        "wideOps",
+        &mut m,
+        main_cls,
+        "wideOps",
+        "(JJ)J",
+        vec![Value::L(0x1234), Value::L(0x9abc)],
+    );
+    bench(
+        "switchDay(3)",
+        &mut m,
+        main_cls,
+        "switchDay",
+        "(I)Ljava/lang/String;",
+        vec![Value::I(3)],
+    );
 
     let total = m.stats.instructions;
     println!(

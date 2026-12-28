@@ -83,10 +83,9 @@ struct R<'a> {
 
 impl<'a> R<'a> {
     fn need(&self, n: usize) -> Result<(), SnapshotError> {
-        if self.pos + n > self.buf.len() {
-            Err(SnapshotError::Format("truncated snapshot".into()))
-        } else {
-            Ok(())
+        match self.pos.checked_add(n) {
+            Some(end) if end <= self.buf.len() => Ok(()),
+            _ => Err(SnapshotError::Format("truncated snapshot".into())),
         }
     }
     fn u8(&mut self) -> Result<u8, SnapshotError> {
@@ -97,15 +96,17 @@ impl<'a> R<'a> {
     }
     fn u32(&mut self) -> Result<u32, SnapshotError> {
         self.need(4)?;
-        let v = u32::from_le_bytes(self.buf[self.pos..self.pos + 4].try_into().unwrap());
+        let mut a = [0u8; 4];
+        a.copy_from_slice(&self.buf[self.pos..self.pos + 4]);
         self.pos += 4;
-        Ok(v)
+        Ok(u32::from_le_bytes(a))
     }
     fn u64(&mut self) -> Result<u64, SnapshotError> {
         self.need(8)?;
-        let v = u64::from_le_bytes(self.buf[self.pos..self.pos + 8].try_into().unwrap());
+        let mut a = [0u8; 8];
+        a.copy_from_slice(&self.buf[self.pos..self.pos + 8]);
         self.pos += 8;
-        Ok(v)
+        Ok(u64::from_le_bytes(a))
     }
     fn i32(&mut self) -> Result<i32, SnapshotError> {
         Ok(self.u32()? as i32)
@@ -217,11 +218,14 @@ fn read_objdata(r: &mut R) -> Result<ObjectData, SnapshotError> {
         0 => {
             let class = r.u32()?;
             let n = r.u32()? as usize;
-            let mut fields = Vec::with_capacity(n);
+            let mut fields = Vec::with_capacity(cap(n));
             for _ in 0..n {
                 fields.push(read_value(r)?);
             }
-            ObjectData::Instance { class, fields: fields.into_boxed_slice() }
+            ObjectData::Instance {
+                class,
+                fields: fields.into_boxed_slice(),
+            }
         }
         1 => {
             let kind = match r.u8()? {
@@ -233,11 +237,14 @@ fn read_objdata(r: &mut R) -> Result<ObjectData, SnapshotError> {
                 _ => ArrayKind::Chars,
             };
             let n = r.u32()? as usize;
-            let mut data = Vec::with_capacity(n);
+            let mut data = Vec::with_capacity(cap(n));
             for _ in 0..n {
                 data.push(read_value(r)?);
             }
-            ObjectData::Array { kind, data: data.into_boxed_slice() }
+            ObjectData::Array {
+                kind,
+                data: data.into_boxed_slice(),
+            }
         }
         2 => ObjectData::Str(r.str()?.into_boxed_str()),
         _ => ObjectData::Class(r.u32()?),
@@ -364,7 +371,11 @@ pub fn save(m: &Machine) -> Vec<u8> {
                 w.u32(*dex);
                 w.u32(*method_idx);
             }
-            Target::Native { class, name, shorty } => {
+            Target::Native {
+                class,
+                name,
+                shorty,
+            } => {
                 w.u8(1);
                 w.u32(*class);
                 w.u32(*name);
@@ -554,6 +565,12 @@ pub fn save(m: &Machine) -> Vec<u8> {
     w.buf
 }
 
+/// Cap preallocation hints from untrusted snapshot counts; the vectors grow
+/// naturally as records are validated, and truncated data fails before that.
+fn cap(n: usize) -> usize {
+    n.min(1024)
+}
+
 /// Restore machine state previously captured by `save`. Call after boot()
 /// and dex loading; natives re-bind deterministically, then state overlays.
 pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
@@ -562,7 +579,9 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
     }
     let mut r = R { buf: blob, pos: 8 };
 
-    m.clock = VmClock { micros: r.u64()? as u128 };
+    m.clock = VmClock {
+        micros: r.u64()? as u128,
+    };
     m.rng.state = r.u64()?;
     m.heap_budget = r.u64()?;
     m.slice = r.u64()?;
@@ -575,7 +594,7 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
 
     let read_strs = |r: &mut R| -> Result<Vec<String>, SnapshotError> {
         let n = r.u32()? as usize;
-        let mut v = Vec::with_capacity(n);
+        let mut v = Vec::with_capacity(cap(n));
         for _ in 0..n {
             v.push(r.str()?);
         }
@@ -588,7 +607,7 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
     m.registry.current_dex = r.u32()?;
 
     let n_classes = r.u32()? as usize;
-    let mut classes = Vec::with_capacity(n_classes);
+    let mut classes = Vec::with_capacity(cap(n_classes));
     for _ in 0..n_classes {
         let name = r.str()?;
         let type_id = r.u32()?;
@@ -596,7 +615,7 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
         let super_id = if r.bool()? { Some(r.u32()?) } else { None };
         let super_type = if r.bool()? { Some(r.u32()?) } else { None };
         let ni = r.u32()? as usize;
-        let mut interfaces = Vec::with_capacity(ni);
+        let mut interfaces = Vec::with_capacity(cap(ni));
         for _ in 0..ni {
             interfaces.push(r.u32()?);
         }
@@ -604,7 +623,7 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
         let is_shim = r.bool()?;
         let is_throwable = r.bool()?;
         let nf = r.u32()? as usize;
-        let mut instance_fields = Vec::with_capacity(nf);
+        let mut instance_fields = Vec::with_capacity(cap(nf));
         for _ in 0..nf {
             let name = r.u32()?;
             let desc = r.u32()?;
@@ -612,21 +631,26 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
             instance_fields.push(InstField { name, desc, slot });
         }
         let ns = r.u32()? as usize;
-        let mut statics = Vec::with_capacity(ns);
+        let mut statics = Vec::with_capacity(cap(ns));
         for _ in 0..ns {
             let name = r.u32()?;
             let desc = r.u32()?;
             let value = read_value(&mut r)?;
             let is_enum_const = r.bool()?;
-            statics.push(StaticField { name, desc, value, is_enum_const });
+            statics.push(StaticField {
+                name,
+                desc,
+                value,
+                is_enum_const,
+            });
         }
         let nom = r.u32()? as usize;
-        let mut own_methods = Vec::with_capacity(nom);
+        let mut own_methods = Vec::with_capacity(cap(nom));
         for _ in 0..nom {
             own_methods.push(r.u32()?);
         }
         let nv = r.u32()? as usize;
-        let mut vmap = HashMap::with_capacity(nv);
+        let mut vmap = HashMap::with_capacity(cap(nv));
         for _ in 0..nv {
             let n = r.u32()?;
             let s = r.u32()?;
@@ -634,7 +658,7 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
             vmap.insert((n, s), g);
         }
         let nd = r.u32()? as usize;
-        let mut dmap = HashMap::with_capacity(nd);
+        let mut dmap = HashMap::with_capacity(cap(nd));
         for _ in 0..nd {
             let n = r.u32()?;
             let s = r.u32()?;
@@ -642,11 +666,11 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
             dmap.insert((n, s), g);
         }
         let ni2 = r.u32()? as usize;
-        let mut imap = HashMap::with_capacity(ni2);
+        let mut imap = HashMap::with_capacity(cap(ni2));
         for _ in 0..ni2 {
             let iface = r.u32()?;
             let ml = r.u32()? as usize;
-            let mut mm = HashMap::with_capacity(ml);
+            let mut mm = HashMap::with_capacity(cap(ml));
             for _ in 0..ml {
                 let n = r.u32()?;
                 let s = r.u32()?;
@@ -666,7 +690,11 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
             super_type,
             interfaces,
             access,
-            kind: if is_shim { ClassKind::Shim } else { ClassKind::Dex { dex: 0, def: 0 } },
+            kind: if is_shim {
+                ClassKind::Shim
+            } else {
+                ClassKind::Dex { dex: 0, def: 0 }
+            },
             is_throwable,
             instance_fields,
             statics,
@@ -681,13 +709,13 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
     }
 
     let n_methods = r.u32()? as usize;
-    let mut method_meta = Vec::with_capacity(n_methods);
+    let mut method_meta = Vec::with_capacity(cap(n_methods));
     for _ in 0..n_methods {
         let class_id = r.u32()?;
         let name = r.u32()?;
         let shorty = r.u32()?;
         let np = r.u32()? as usize;
-        let mut params = Vec::with_capacity(np);
+        let mut params = Vec::with_capacity(cap(np));
         for _ in 0..np {
             params.push(r.u8()?);
         }
@@ -695,17 +723,33 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
         let is_static = r.bool()?;
         let is_abstract = r.bool()?;
         let target = match r.u8()? {
-            0 => Target::Dex { dex: r.u32()?, method_idx: r.u32()? },
-            _ => Target::Native { class: r.u32()?, name: r.u32()?, shorty: r.u32()? },
+            0 => Target::Dex {
+                dex: r.u32()?,
+                method_idx: r.u32()?,
+            },
+            _ => Target::Native {
+                class: r.u32()?,
+                name: r.u32()?,
+                shorty: r.u32()?,
+            },
         };
-        method_meta.push((class_id, name, shorty, params, ret, is_static, is_abstract, target));
+        method_meta.push((
+            class_id,
+            name,
+            shorty,
+            params,
+            ret,
+            is_static,
+            is_abstract,
+            target,
+        ));
     }
     let n_dexes = r.u32()? as usize;
 
     // heap
     let n_slots = r.u32()? as usize;
-    let mut slots: Vec<Option<ObjectData>> = Vec::with_capacity(n_slots);
-    let mut sizes = Vec::with_capacity(n_slots);
+    let mut slots: Vec<Option<ObjectData>> = Vec::with_capacity(cap(n_slots));
+    let mut sizes = Vec::with_capacity(cap(n_slots));
     for _ in 0..n_slots {
         if r.bool()? {
             let d = read_objdata(&mut r)?;
@@ -717,7 +761,7 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
         }
     }
     let n_gen = r.u32()? as usize;
-    let mut gen = Vec::with_capacity(n_gen);
+    let mut gen = Vec::with_capacity(cap(n_gen));
     for _ in 0..n_gen {
         gen.push(r.u32()?);
     }
@@ -733,12 +777,16 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
     for _ in 0..n_exf {
         let k = r.u32()?;
         let fl = r.u32()? as usize;
-        let mut frames = Vec::with_capacity(fl);
+        let mut frames = Vec::with_capacity(cap(fl));
         for _ in 0..fl {
             let class_name = r.str()?;
             let method_name = r.str()?;
             let line = r.u32()?;
-            frames.push(crate::heap::ExFrame { class_name, method_name, line });
+            frames.push(crate::heap::ExFrame {
+                class_name,
+                method_name,
+                line,
+            });
         }
         heap.exception_frames.insert(k, frames);
     }
@@ -747,7 +795,7 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
     heap.gen = gen;
 
     let n_intern = r.u32()? as usize;
-    let mut string_intern = HashMap::with_capacity(n_intern);
+    let mut string_intern = HashMap::with_capacity(cap(n_intern));
     for _ in 0..n_intern {
         let s = r.str()?;
         let idx = r.u32()?;
@@ -757,7 +805,7 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
 
     // tasks
     let n_tasks = r.u32()? as usize;
-    let mut tasks: Vec<Option<Task>> = Vec::with_capacity(n_tasks);
+    let mut tasks: Vec<Option<Task>> = Vec::with_capacity(cap(n_tasks));
     for _ in 0..n_tasks {
         if !r.bool()? {
             tasks.push(None);
@@ -774,20 +822,31 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
                 let obj = r.u32()?;
                 let has = r.bool()?;
                 let until = if has { Some(r.u64()?) } else { None };
-                TaskState::WaitNotify { obj, until_us: until }
+                TaskState::WaitNotify {
+                    obj,
+                    until_us: until,
+                }
             }
             4 => TaskState::Joining { target: r.u32()? },
             _ => TaskState::Done,
         };
-        let pending_result = if r.bool()? { Some(read_value(&mut r)?) } else { None };
-        let thrown = if r.bool()? { Some(read_value(&mut r)?) } else { None };
+        let pending_result = if r.bool()? {
+            Some(read_value(&mut r)?)
+        } else {
+            None
+        };
+        let thrown = if r.bool()? {
+            Some(read_value(&mut r)?)
+        } else {
+            None
+        };
         let nf = r.u32()? as usize;
-        let mut stack = Vec::with_capacity(nf);
+        let mut stack = Vec::with_capacity(cap(nf));
         for _ in 0..nf {
             let method = r.u32()?;
             let pc = r.u32()? as usize;
             let nr = r.u32()? as usize;
-            let mut regs = Vec::with_capacity(nr);
+            let mut regs = Vec::with_capacity(cap(nr));
             for _ in 0..nr {
                 regs.push(read_value(&mut r)?);
             }
@@ -798,6 +857,14 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
                 .method_at(method)
                 .and_then(|e| e.code.clone())
                 .ok_or_else(|| SnapshotError::Format("frame code missing".into()))?;
+            if regs.len() < code.registers_size as usize {
+                return Err(SnapshotError::Format(
+                    "frame register count too small".into(),
+                ));
+            }
+            if pc > code.insns.len() {
+                return Err(SnapshotError::Format("frame pc out of range".into()));
+            }
             stack.push(Frame {
                 method,
                 code,
@@ -818,7 +885,7 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
         }));
     }
     let nq = r.u32()? as usize;
-    let mut queue = std::collections::VecDeque::with_capacity(nq);
+    let mut queue = std::collections::VecDeque::with_capacity(cap(nq));
     for _ in 0..nq {
         queue.push_back(r.u32()?);
     }
@@ -826,17 +893,24 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
     let seq_counter = r.u64()?;
     let current_hint = r.u32()?;
     let n_mon = r.u32()? as usize;
-    let mut monitors = HashMap::with_capacity(n_mon);
+    let mut monitors = HashMap::with_capacity(cap(n_mon));
     for _ in 0..n_mon {
         let obj = r.u32()?;
         let owner = if r.bool()? { Some(r.u32()?) } else { None };
         let count = r.u32()?;
         let nw = r.u32()? as usize;
-        let mut waiters = Vec::with_capacity(nw);
+        let mut waiters = Vec::with_capacity(cap(nw));
         for _ in 0..nw {
             waiters.push(r.u32()?);
         }
-        monitors.insert(obj, MonitorState { owner, count, waiters });
+        monitors.insert(
+            obj,
+            MonitorState {
+                owner,
+                count,
+                waiters,
+            },
+        );
     }
 
     // screen
@@ -933,7 +1007,12 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
     m.tasks.seq_counter = seq_counter;
     m.tasks.current_hint = current_hint;
     m.tasks.monitors = monitors;
-    m.screen = Screen { width: sw, height: sh, buf: sbuf, version: sver };
+    m.screen = Screen {
+        width: sw,
+        height: sh,
+        buf: sbuf,
+        version: sver,
+    };
     m.fs = fs;
     m.bus = rebuilt_bus;
     // rebuild method entries (code Arcs re-derived from the dex)
@@ -941,9 +1020,12 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
     for (class_id, name, shorty, params, ret, is_static, is_abstract, target) in method_meta {
         let code = match &target {
             Target::Dex { dex, method_idx } => {
-                let dex_ref = m.registry.dexes.get(*dex as usize).cloned().ok_or_else(|| {
-                    SnapshotError::Format("dex for method not loaded".into())
-                })?;
+                let dex_ref = m
+                    .registry
+                    .dexes
+                    .get(*dex as usize)
+                    .cloned()
+                    .ok_or_else(|| SnapshotError::Format("dex for method not loaded".into()))?;
                 let em = dex_ref
                     .class_defs
                     .iter()
@@ -953,8 +1035,13 @@ pub fn load(m: &mut Machine, blob: &[u8]) -> Result<(), SnapshotError> {
                 match em {
                     Some(ci) => {
                         let shorty_str = m.registry.shorty_str(shorty).to_string();
-                        let mc = crate::decode::decode_method(&dex_ref, &mut m.registry, &ci, &shorty_str)
-                            .map_err(|e| SnapshotError::Format(format!("redecode: {}", e.0)))?;
+                        let mc = crate::decode::decode_method(
+                            &dex_ref,
+                            &mut m.registry,
+                            &ci,
+                            &shorty_str,
+                        )
+                        .map_err(|e| SnapshotError::Format(format!("redecode: {}", e.0)))?;
                         Some(Arc::new(mc))
                     }
                     None => None,

@@ -59,12 +59,12 @@ impl<'m> Env<'m> {
         shorty: &str,
         args: Vec<Value>,
     ) -> Result<Value, ThrowSpec> {
-        match self.m.call_method_nested(this, class_desc, method, shorty, args) {
+        match self
+            .m
+            .call_method_nested(this, class_desc, method, shorty, args)
+        {
             Ok(v) => Ok(v),
-            Err(exn) => Err(ThrowSpec::new(
-                &exn.class_desc,
-                self.m.exn_message(&exn),
-            )),
+            Err(exn) => Err(ThrowSpec::new(&exn.class_desc, self.m.exn_message(&exn))),
         }
     }
 

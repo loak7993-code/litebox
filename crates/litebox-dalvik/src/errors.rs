@@ -14,7 +14,11 @@ pub struct ThrowSpec {
 
 impl ThrowSpec {
     pub fn new(class: &str, msg: impl Into<String>) -> Self {
-        ThrowSpec { class: class.to_string(), msg: msg.into(), data: Vec::new() }
+        ThrowSpec {
+            class: class.to_string(),
+            msg: msg.into(),
+            data: Vec::new(),
+        }
     }
     pub fn npe(msg: impl Into<String>) -> Self {
         Self::new("Ljava/lang/NullPointerException;", msg)

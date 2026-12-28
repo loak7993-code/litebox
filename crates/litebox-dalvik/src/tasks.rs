@@ -21,12 +21,21 @@ pub struct Frame {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskState {
     Runnable,
-    Sleeping { until_us: u64 },
+    Sleeping {
+        until_us: u64,
+    },
     /// blocked on a monitor held by another task
-    WaitingLock { obj: u32 },
+    WaitingLock {
+        obj: u32,
+    },
     /// Object.wait(): waiting for notify; optional timeout in virtual us
-    WaitNotify { obj: u32, until_us: Option<u64> },
-    Joining { target: u32 },
+    WaitNotify {
+        obj: u32,
+        until_us: Option<u64>,
+    },
+    Joining {
+        target: u32,
+    },
     Done,
 }
 
@@ -123,8 +132,13 @@ impl TaskSet {
     /// Pick the next runnable task, round-robin by queue order.
     pub fn pick_next(&mut self) -> Option<u32> {
         for _ in 0..self.queue.len() {
-            let id = self.queue.pop_front().unwrap();
-            let runnable = self.task(id).map(|t| t.state.is_runnable()).unwrap_or(false);
+            let Some(id) = self.queue.pop_front() else {
+                break;
+            };
+            let runnable = self
+                .task(id)
+                .map(|t| t.state.is_runnable())
+                .unwrap_or(false);
             self.queue.push_back(id);
             if runnable {
                 return Some(id);
@@ -137,7 +151,11 @@ impl TaskSet {
         let mut min: Option<u64> = None;
         for t in self.tasks.iter().flatten() {
             match t.state {
-                TaskState::Sleeping { until_us } | TaskState::WaitNotify { until_us: Some(until_us), .. } => {
+                TaskState::Sleeping { until_us }
+                | TaskState::WaitNotify {
+                    until_us: Some(until_us),
+                    ..
+                } => {
                     min = Some(min.map_or(until_us, |m| m.min(until_us)));
                 }
                 _ => {}

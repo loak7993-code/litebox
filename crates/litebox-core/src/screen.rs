@@ -12,7 +12,12 @@ pub struct Screen {
 
 impl Screen {
     pub fn new(width: u32, height: u32) -> Self {
-        Screen { width, height, buf: vec![0; (width as usize) * (height as usize) * 4], version: 0 }
+        Screen {
+            width,
+            height,
+            buf: vec![0; (width as usize) * (height as usize) * 4],
+            version: 0,
+        }
     }
 
     pub fn clear(&mut self, rgba: [u8; 4]) {
@@ -162,7 +167,11 @@ impl Screen {
                     if bits & (1 << row) != 0 {
                         for sx in 0..scale {
                             for sy in 0..scale {
-                                self.set(cx + col as u32 * scale + sx, y + row as u32 * scale + sy, rgba);
+                                self.set(
+                                    cx + col as u32 * scale + sx,
+                                    y + row as u32 * scale + sy,
+                                    rgba,
+                                );
                             }
                         }
                     }

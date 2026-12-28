@@ -242,9 +242,8 @@ impl Heap {
         }
         // keep the arena dense-ish: free list LIFO keeps hot slots reused
         self.free.extend(freed);
-        self.exception_frames.retain(|k, _| {
-            *k < n as u32 && self.slots[*k as usize].is_some()
-        });
+        self.exception_frames
+            .retain(|k, _| *k < n as u32 && self.slots[*k as usize].is_some());
     }
 
     /// Direct iteration for snapshotting.
@@ -268,7 +267,9 @@ impl Heap {
         }
         self.slots = rebuilt;
         self.gen = gens;
-        self.free = (0..n as u32).filter(|&i| self.slots[i as usize].is_none()).collect();
+        self.free = (0..n as u32)
+            .filter(|&i| self.slots[i as usize].is_none())
+            .collect();
     }
 }
 
@@ -308,7 +309,10 @@ mod tests {
         let drop_me = h.alloc(ObjectData::Str("drop".into()), 8);
         let _ = drop_me;
         let arr = h.alloc(
-            ObjectData::Array { kind: ArrayKind::Refs, data: vec![Value::R(keep)].into() },
+            ObjectData::Array {
+                kind: ArrayKind::Refs,
+                data: vec![Value::R(keep)].into(),
+            },
             16,
         );
         h.collect(|visit| {

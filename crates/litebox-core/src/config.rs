@@ -42,7 +42,9 @@ impl Default for Config {
         let home = std::env::var_os("LITEBOX_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
-                let h = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+                let h = std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_default();
                 h.join(".litebox")
             });
         Config {

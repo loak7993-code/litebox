@@ -119,9 +119,8 @@ LITEBOX_SEED                         Deterministic RNG seed"
     );
 }
 
-fn make_service(cfg: &litebox_core::Config) -> Arc<Mutex<VmService>> {
-    let svc = VmService::new(cfg.clone()).expect("service");
-    Arc::new(Mutex::new(svc))
+fn make_service(cfg: &litebox_core::Config) -> Result<Arc<Mutex<VmService>>, String> {
+    VmService::new(cfg.clone()).map(|svc| Arc::new(Mutex::new(svc)))
 }
 
 fn cmd_serve(cfg: &litebox_core::Config, flags: &[String], rest: &[String]) -> i32 {
@@ -133,10 +132,19 @@ fn cmd_serve(cfg: &litebox_core::Config, flags: &[String], rest: &[String]) -> i
     }
     .or_else(|| cfg.http_addr.clone())
     .unwrap_or_else(|| "127.0.0.1:7830".to_string());
-    let service = make_service(cfg);
+    let service = match make_service(cfg) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("service init: {e}");
+            return 1;
+        }
+    };
     match HttpServer::serve(&addr, service.clone()) {
         Ok(()) => {
-            println!("litebox {} serving on http://{addr}", env!("CARGO_PKG_VERSION"));
+            println!(
+                "litebox {} serving on http://{addr}",
+                env!("CARGO_PKG_VERSION")
+            );
             println!("  POST /rpc    JSON-RPC 2.0 (all tools)");
             println!("  POST /mcp    MCP streamable-http transport");
             println!("  GET  /events WebSocket logcat stream");
@@ -154,7 +162,13 @@ fn cmd_serve(cfg: &litebox_core::Config, flags: &[String], rest: &[String]) -> i
 }
 
 fn cmd_mcp(cfg: &litebox_core::Config) -> i32 {
-    let service = make_service(cfg);
+    let service = match make_service(cfg) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("service init: {e}");
+            return 1;
+        }
+    };
     litebox_agent::mcp::run_stdio(service);
     0
 }
@@ -164,32 +178,33 @@ fn with_service<T>(cfg: &litebox_core::Config, f: impl FnOnce(&mut VmService) ->
     Some(f(&mut svc))
 }
 
-fn cmd_simple(cfg: &litebox_core::Config, rest: &[String], method: &str, build: impl Fn(String) -> Json) -> i32 {
+fn cmd_simple(
+    cfg: &litebox_core::Config,
+    rest: &[String],
+    method: &str,
+    build: impl Fn(String) -> Json,
+) -> i32 {
     let Some(arg) = rest.first() else {
         eprintln!("missing argument for {method}");
         return 2;
     };
     let params = build(arg.clone());
-    with_service(cfg, |svc| {
-        match svc.dispatch(method, &params) {
-            Ok(v) => println!("{}", v.to_pretty()),
-            Err(e) => {
-                eprintln!("error {}: {}", e.code, e.message);
-                std::process::exit(1);
-            }
+    with_service(cfg, |svc| match svc.dispatch(method, &params) {
+        Ok(v) => println!("{}", v.to_pretty()),
+        Err(e) => {
+            eprintln!("error {}: {}", e.code, e.message);
+            std::process::exit(1);
         }
     });
     0
 }
 
 fn cmd_simple_noargs(cfg: &litebox_core::Config, method: &str) -> i32 {
-    with_service(cfg, |svc| {
-        match svc.dispatch(method, &Json::Null) {
-            Ok(v) => println!("{}", v.to_pretty()),
-            Err(e) => {
-                eprintln!("error {}: {}", e.code, e.message);
-                std::process::exit(1);
-            }
+    with_service(cfg, |svc| match svc.dispatch(method, &Json::Null) {
+        Ok(v) => println!("{}", v.to_pretty()),
+        Err(e) => {
+            eprintln!("error {}: {}", e.code, e.message);
+            std::process::exit(1);
         }
     });
     0
@@ -231,7 +246,10 @@ fn cmd_logcat(cfg: &litebox_core::Config, follow: bool) -> i32 {
 }
 
 fn cmd_screen(cfg: &litebox_core::Config, rest: &[String]) -> i32 {
-    let out = rest.first().cloned().unwrap_or_else(|| "screen.png".to_string());
+    let out = rest
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "screen.png".to_string());
     let params = Json::obj(vec![("out", Json::str(out))]);
     cmd_dispatch_print(cfg, "screen.png", &params)
 }

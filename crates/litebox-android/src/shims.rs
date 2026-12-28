@@ -21,38 +21,101 @@ pub fn declare_all(reg: &mut Registry) {
     let _ = exception;
     for (name, sup) in [
         ("Ljava/lang/RuntimeException;", "Ljava/lang/Exception;"),
-        ("Ljava/lang/NullPointerException;", "Ljava/lang/RuntimeException;"),
-        ("Ljava/lang/ClassCastException;", "Ljava/lang/RuntimeException;"),
-        ("Ljava/lang/IllegalArgumentException;", "Ljava/lang/RuntimeException;"),
-        ("Ljava/lang/IllegalStateException;", "Ljava/lang/RuntimeException;"),
-        ("Ljava/lang/ArithmeticException;", "Ljava/lang/RuntimeException;"),
-        ("Ljava/lang/ArrayIndexOutOfBoundsException;", "Ljava/lang/IndexOutOfBoundsException;"),
-        ("Ljava/lang/IndexOutOfBoundsException;", "Ljava/lang/RuntimeException;"),
-        ("Ljava/lang/StringIndexOutOfBoundsException;", "Ljava/lang/IndexOutOfBoundsException;"),
-        ("Ljava/lang/NegativeArraySizeException;", "Ljava/lang/RuntimeException;"),
-        ("Ljava/lang/UnsupportedOperationException;", "Ljava/lang/RuntimeException;"),
-        ("Ljava/lang/NumberFormatException;", "Ljava/lang/IllegalArgumentException;"),
+        (
+            "Ljava/lang/NullPointerException;",
+            "Ljava/lang/RuntimeException;",
+        ),
+        (
+            "Ljava/lang/ClassCastException;",
+            "Ljava/lang/RuntimeException;",
+        ),
+        (
+            "Ljava/lang/IllegalArgumentException;",
+            "Ljava/lang/RuntimeException;",
+        ),
+        (
+            "Ljava/lang/IllegalStateException;",
+            "Ljava/lang/RuntimeException;",
+        ),
+        (
+            "Ljava/lang/ArithmeticException;",
+            "Ljava/lang/RuntimeException;",
+        ),
+        (
+            "Ljava/lang/ArrayIndexOutOfBoundsException;",
+            "Ljava/lang/IndexOutOfBoundsException;",
+        ),
+        (
+            "Ljava/lang/IndexOutOfBoundsException;",
+            "Ljava/lang/RuntimeException;",
+        ),
+        (
+            "Ljava/lang/StringIndexOutOfBoundsException;",
+            "Ljava/lang/IndexOutOfBoundsException;",
+        ),
+        (
+            "Ljava/lang/NegativeArraySizeException;",
+            "Ljava/lang/RuntimeException;",
+        ),
+        (
+            "Ljava/lang/UnsupportedOperationException;",
+            "Ljava/lang/RuntimeException;",
+        ),
+        (
+            "Ljava/lang/NumberFormatException;",
+            "Ljava/lang/IllegalArgumentException;",
+        ),
         ("Ljava/lang/InterruptedException;", "Ljava/lang/Exception;"),
-        ("Ljava/lang/ClassNotFoundException;", "Ljava/lang/ReflectiveOperationException;"),
-        ("Ljava/lang/ReflectiveOperationException;", "Ljava/lang/Exception;"),
+        (
+            "Ljava/lang/ClassNotFoundException;",
+            "Ljava/lang/ReflectiveOperationException;",
+        ),
+        (
+            "Ljava/lang/ReflectiveOperationException;",
+            "Ljava/lang/Exception;",
+        ),
         ("Ljava/lang/NoSuchMethodError;", "Ljava/lang/Error;"),
         ("Ljava/lang/NoClassDefFoundError;", "Ljava/lang/Error;"),
         ("Ljava/lang/InstantiationError;", "Ljava/lang/Error;"),
-        ("Ljava/lang/IncompatibleClassChangeError;", "Ljava/lang/Error;"),
-        ("Ljava/lang/AbstractMethodError;", "Ljava/lang/IncompatibleClassChangeError;"),
-        ("Ljava/lang/UnsatisfiedLinkError;", "Ljava/lang/LinkageError;"),
+        (
+            "Ljava/lang/IncompatibleClassChangeError;",
+            "Ljava/lang/Error;",
+        ),
+        (
+            "Ljava/lang/AbstractMethodError;",
+            "Ljava/lang/IncompatibleClassChangeError;",
+        ),
+        (
+            "Ljava/lang/UnsatisfiedLinkError;",
+            "Ljava/lang/LinkageError;",
+        ),
         ("Ljava/lang/LinkageError;", "Ljava/lang/Error;"),
-        ("Ljava/lang/StackOverflowError;", "Ljava/lang/VirtualMachineError;"),
+        (
+            "Ljava/lang/StackOverflowError;",
+            "Ljava/lang/VirtualMachineError;",
+        ),
         ("Ljava/lang/VirtualMachineError;", "Ljava/lang/Error;"),
-        ("Ljava/lang/OutOfMemoryError;", "Ljava/lang/VirtualMachineError;"),
-        ("Ljava/lang/ArrayStoreException;", "Ljava/lang/RuntimeException;"),
+        (
+            "Ljava/lang/OutOfMemoryError;",
+            "Ljava/lang/VirtualMachineError;",
+        ),
+        (
+            "Ljava/lang/ArrayStoreException;",
+            "Ljava/lang/RuntimeException;",
+        ),
         ("Ljava/io/IOException;", "Ljava/lang/Exception;"),
         ("Ljava/io/FileNotFoundException;", "Ljava/io/IOException;"),
-        ("Ljava/lang/CloneNotSupportedException;", "Ljava/lang/Exception;"),
+        (
+            "Ljava/lang/CloneNotSupportedException;",
+            "Ljava/lang/Exception;",
+        ),
     ] {
         let _ = reg.declare_shim(name, Some(sup));
     }
-    let _ = reg.declare_shim("Llitebox/UnsupportedApiException;", Some("Ljava/lang/RuntimeException;"));
+    let _ = reg.declare_shim(
+        "Llitebox/UnsupportedApiException;",
+        Some("Ljava/lang/RuntimeException;"),
+    );
 
     // interfaces the app classes may implement
     for iface in [
@@ -77,9 +140,12 @@ pub fn declare_all(reg: &mut Registry) {
 
     // core value classes
     let string = reg.declare_shim("Ljava/lang/String;", Some("Ljava/lang/Object;"));
-    reg.add_shim_interfaces(string, &["Ljava/lang/CharSequence;", "Ljava/lang/Comparable;"]);
-    let _sb = reg.declare_shim("Ljava/lang/StringBuilder;", Some("Ljava/lang/Object;"));
-    reg.add_shim_field(reg.class_by_name("Ljava/lang/StringBuilder;").unwrap(), "s", "Ljava/lang/String;");
+    reg.add_shim_interfaces(
+        string,
+        &["Ljava/lang/CharSequence;", "Ljava/lang/Comparable;"],
+    );
+    let sb = reg.declare_shim("Ljava/lang/StringBuilder;", Some("Ljava/lang/Object;"));
+    reg.add_shim_field(sb, "s", "Ljava/lang/String;");
 
     for (name, field, fdesc) in [
         ("Ljava/lang/Integer;", "value", "I"),
@@ -119,8 +185,8 @@ pub fn declare_all(reg: &mut Registry) {
     reg.add_shim_field(hm, "keys", "[Ljava/lang/Object;");
     reg.add_shim_field(hm, "vals", "[Ljava/lang/Object;");
     reg.add_shim_field(hm, "size", "I");
-    let _hset = reg.declare_shim("Ljava/util/HashSet;", Some("Ljava/lang/Object;"));
-    reg.add_shim_field(reg.class_by_name("Ljava/util/HashSet;").unwrap(), "map", "Ljava/util/HashMap;");
+    let hset = reg.declare_shim("Ljava/util/HashSet;", Some("Ljava/lang/Object;"));
+    reg.add_shim_field(hset, "map", "Ljava/util/HashMap;");
     let arrays = reg.declare_shim("Ljava/util/Arrays;", Some("Ljava/lang/Object;"));
     reg.set_shim_access(arrays, 1);
     let objects = reg.declare_shim("Ljava/util/Objects;", Some("Ljava/lang/Object;"));
@@ -137,11 +203,20 @@ pub fn declare_all(reg: &mut Registry) {
     // android surface
     let ctx = reg.declare_shim("Landroid/content/Context;", Some("Ljava/lang/Object;"));
     reg.add_shim_field(ctx, "packageName", "Ljava/lang/String;");
-    let app_ctx = reg.declare_shim("Landroid/content/ContextWrapper;", Some("Landroid/content/Context;"));
+    let app_ctx = reg.declare_shim(
+        "Landroid/content/ContextWrapper;",
+        Some("Landroid/content/Context;"),
+    );
     let _ = app_ctx;
-    let app = reg.declare_shim("Landroid/app/Application;", Some("Landroid/content/ContextWrapper;"));
+    let app = reg.declare_shim(
+        "Landroid/app/Application;",
+        Some("Landroid/content/ContextWrapper;"),
+    );
     let _ = app;
-    let activity = reg.declare_shim("Landroid/app/Activity;", Some("Landroid/content/ContextWrapper;"));
+    let activity = reg.declare_shim(
+        "Landroid/app/Activity;",
+        Some("Landroid/content/ContextWrapper;"),
+    );
     reg.add_shim_field(activity, "contentView", "Landroid/view/View;");
     reg.add_shim_field(activity, "intent", "Landroid/content/Intent;");
     let intent = reg.declare_shim("Landroid/content/Intent;", Some("Ljava/lang/Object;"));
@@ -164,16 +239,25 @@ pub fn declare_all(reg: &mut Registry) {
     reg.add_shim_field(tv, "textSize", "F");
     let btn = reg.declare_shim("Landroid/widget/Button;", Some("Landroid/widget/TextView;"));
     let _ = btn;
-    let edit = reg.declare_shim("Landroid/widget/EditText;", Some("Landroid/widget/TextView;"));
+    let edit = reg.declare_shim(
+        "Landroid/widget/EditText;",
+        Some("Landroid/widget/TextView;"),
+    );
     let _ = edit;
     let vg = reg.declare_shim("Landroid/view/ViewGroup;", Some("Landroid/view/View;"));
     // ViewGroup containers use ArrayList-compatible storage so the shared
     // collection helpers work on them directly
     reg.add_shim_field(vg, "elementData", "[Ljava/lang/Object;");
     reg.add_shim_field(vg, "size", "I");
-    let ll = reg.declare_shim("Landroid/widget/LinearLayout;", Some("Landroid/view/ViewGroup;"));
+    let ll = reg.declare_shim(
+        "Landroid/widget/LinearLayout;",
+        Some("Landroid/view/ViewGroup;"),
+    );
     reg.add_shim_field(ll, "orientation", "I");
-    let _ = reg.declare_shim("Landroid/view/View$OnClickListener;", Some("Ljava/lang/Object;"));
+    let _ = reg.declare_shim(
+        "Landroid/view/View$OnClickListener;",
+        Some("Ljava/lang/Object;"),
+    );
 
     let log = reg.declare_shim("Landroid/util/Log;", Some("Ljava/lang/Object;"));
     reg.set_shim_access(log, 1);

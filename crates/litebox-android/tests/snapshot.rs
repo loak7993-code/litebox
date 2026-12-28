@@ -1,13 +1,15 @@
 //! Snapshot save/restore round-trip: run halfway, serialize the whole VM,
 //! restore into a fresh machine, continue, and require identical results.
 
+mod common;
+
 use litebox_android::pm::{load_into, PackageManager};
+use litebox_core::Config;
 use litebox_dalvik::snapshot;
 use litebox_dalvik::{Env, Machine, Value};
-use litebox_core::Config;
 use std::path::PathBuf;
 
-fn fresh_machine(home: &str) -> Machine {
+fn fresh_machine(home: &str, apk: &std::path::Path) -> Machine {
     let cfg = Config {
         home: PathBuf::from(home),
         ..Config::default()
@@ -15,7 +17,7 @@ fn fresh_machine(home: &str) -> Machine {
     let mut m = Machine::new(&cfg);
     litebox_android::boot(&mut m);
     let pm = PackageManager::new(cfg.packages_dir());
-    let bytes = std::fs::read("/root/litebox/examples/smoke/build/smoke.apk").unwrap();
+    let bytes = std::fs::read(apk).expect("smoke apk readable");
     let pkg = pm.install_bytes(&bytes, "smoke".into(), 0).unwrap();
     load_into(&mut m, &pkg).unwrap();
     m
@@ -30,8 +32,11 @@ fn call_fib(m: &mut Machine, n: i32) -> Result<i32, String> {
 
 #[test]
 fn snapshot_roundtrip_preserves_execution() {
+    let Some(apk) = common::smoke_apk() else {
+        return;
+    };
     let blob_home = format!("/tmp/litebox-snap-{}", std::process::id());
-    let mut m = fresh_machine(&blob_home);
+    let mut m = fresh_machine(&blob_home, &apk);
 
     // warm the VM: fib(5) = 5, interned strings, class state
     assert_eq!(call_fib(&mut m, 5).unwrap(), 5);
@@ -44,7 +49,7 @@ fn snapshot_roundtrip_preserves_execution() {
     std::fs::write(&path, &blob).unwrap();
 
     // restore into a FRESH machine (boot + dex load happen first)
-    let mut m2 = fresh_machine(&format!("{blob_home}-2"));
+    let mut m2 = fresh_machine(&format!("{blob_home}-2"), &apk);
     snapshot::load(&mut m2, std::fs::read(&path).unwrap().as_slice()).expect("restore");
 
     // state carried over
@@ -59,22 +64,31 @@ fn snapshot_roundtrip_preserves_execution() {
 
 #[test]
 fn snapshot_preserves_tasks_and_heap() {
+    let Some(apk) = common::smoke_apk() else {
+        return;
+    };
     let home = format!("/tmp/litebox-snap2-{}", std::process::id());
-    let mut m = fresh_machine(&home);
+    let mut m = fresh_machine(&home, &apk);
 
     // build objects and a list
     let list = m.alloc_instance_named("Ljava/util/ArrayList;").unwrap();
     for s in ["x", "y"] {
         let sv = m.make_str(s);
         let mut env = Env { m: &mut m };
-        env.call(Value::R(list), "Ljava/util/ArrayList;", "add", "(Ljava/lang/Object;)Z", vec![sv])
-            .unwrap();
+        env.call(
+            Value::R(list),
+            "Ljava/util/ArrayList;",
+            "add",
+            "(Ljava/lang/Object;)Z",
+            vec![sv],
+        )
+        .unwrap();
     }
     let size_before = m.get_instance_field(list, "size").unwrap().as_i32();
     assert_eq!(size_before, 2);
 
     let blob = snapshot::save(&m);
-    let mut m2 = fresh_machine(&format!("{home}-2"));
+    let mut m2 = fresh_machine(&format!("{home}-2"), &apk);
     snapshot::load(&mut m2, &blob).expect("restore");
 
     let size_after = m2.get_instance_field(list, "size").unwrap().as_i32();
@@ -82,8 +96,14 @@ fn snapshot_preserves_tasks_and_heap() {
     // the list still works after restore
     let sv = m2.make_str("z");
     let mut env = Env { m: &mut m2 };
-    env.call(Value::R(list), "Ljava/util/ArrayList;", "add", "(Ljava/lang/Object;)Z", vec![sv])
-        .unwrap();
+    env.call(
+        Value::R(list),
+        "Ljava/util/ArrayList;",
+        "add",
+        "(Ljava/lang/Object;)Z",
+        vec![sv],
+    )
+    .unwrap();
     let size = m2.get_instance_field(list, "size").unwrap().as_i32();
     assert_eq!(size, 3, "mutation after restore");
 }

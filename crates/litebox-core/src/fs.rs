@@ -115,7 +115,13 @@ impl SandboxFs {
             return Err(FsError::IsDirectory(p));
         }
         self.ensure_parents(&p);
-        self.files.insert(p, FileData { bytes: bytes.to_vec(), mtime_ms: self.now_ms });
+        self.files.insert(
+            p,
+            FileData {
+                bytes: bytes.to_vec(),
+                mtime_ms: self.now_ms,
+            },
+        );
         Ok(())
     }
 
@@ -148,12 +154,16 @@ impl SandboxFs {
     }
 
     pub fn is_dir(&self, path: &str) -> bool {
-        self.check(path).is_ok_and(|p| self.dirs.iter().any(|d| d == &p))
+        self.check(path)
+            .is_ok_and(|p| self.dirs.iter().any(|d| d == &p))
     }
 
     pub fn stat(&self, path: &str) -> Option<FileMeta> {
         let p = normalize(path);
-        self.files.get(&p).map(|f| FileMeta { size: f.bytes.len() as u64, mtime_ms: f.mtime_ms })
+        self.files.get(&p).map(|f| FileMeta {
+            size: f.bytes.len() as u64,
+            mtime_ms: f.mtime_ms,
+        })
     }
 
     pub fn mkdir(&mut self, path: &str) -> Result<(), FsError> {
@@ -183,8 +193,10 @@ impl SandboxFs {
 
     pub fn delete_recursive(&mut self, path: &str) -> Result<(), FsError> {
         let p = self.check(path)?;
-        self.files.retain(|k, _| !(k == &p || k.starts_with(&format!("{p}/"))));
-        self.dirs.retain(|k| !(k == &p || k.starts_with(&format!("{p}/"))));
+        self.files
+            .retain(|k, _| !(k == &p || k.starts_with(&format!("{p}/"))));
+        self.dirs
+            .retain(|k| !(k == &p || k.starts_with(&format!("{p}/"))));
         Ok(())
     }
 
@@ -289,6 +301,9 @@ mod tests {
         assert!(matches!(fs.read("/f/x"), Err(FsError::NotFound(_))));
         assert!(matches!(fs.read("/nope"), Err(FsError::NotFound(_))));
         fs.mkdir("/dd").unwrap();
-        assert!(matches!(fs.write("/dd", b"x"), Err(FsError::IsDirectory(_))));
+        assert!(matches!(
+            fs.write("/dd", b"x"),
+            Err(FsError::IsDirectory(_))
+        ));
     }
 }

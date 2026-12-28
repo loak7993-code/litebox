@@ -59,13 +59,16 @@ pub fn render_screen(machine: &mut Machine) -> bool {
         if let litebox_dalvik::ObjectData::Instance { class, .. } = obj {
             let name = machine.registry.class_name(*class).to_string();
             if (name.starts_with("Landroid/app/Activity") || name.ends_with("Activity;"))
-                && !name.contains("$") {
-                    top = Some(litebox_dalvik::ObjRef { idx, gen: 0 });
-                }
+                && !name.contains("$")
+            {
+                top = Some(litebox_dalvik::ObjRef { idx, gen: 0 });
+            }
         }
     }
     let Some(activity) = top else { return false };
-    let root = machine.get_instance_field(activity, "contentView").unwrap_or(litebox_dalvik::Value::null());
+    let root = machine
+        .get_instance_field(activity, "contentView")
+        .unwrap_or(litebox_dalvik::Value::null());
     if root.is_null() {
         return false;
     }

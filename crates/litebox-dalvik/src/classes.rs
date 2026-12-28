@@ -169,19 +169,31 @@ impl Registry {
     }
 
     pub fn string_text(&self, id: u32) -> &str {
-        self.strings.get(id as usize).map(|s| s.as_str()).unwrap_or("")
+        self.strings
+            .get(id as usize)
+            .map(|s| s.as_str())
+            .unwrap_or("")
     }
 
     pub fn type_str(&self, id: u32) -> &str {
-        self.types.get(id as usize).map(|s| s.as_str()).unwrap_or("?")
+        self.types
+            .get(id as usize)
+            .map(|s| s.as_str())
+            .unwrap_or("?")
     }
 
     pub fn name_str(&self, id: u32) -> &str {
-        self.names.get(id as usize).map(|s| s.as_str()).unwrap_or("?")
+        self.names
+            .get(id as usize)
+            .map(|s| s.as_str())
+            .unwrap_or("?")
     }
 
     pub fn shorty_str(&self, id: u32) -> &str {
-        self.shorties.get(id as usize).map(|s| s.as_str()).unwrap_or("?")
+        self.shorties
+            .get(id as usize)
+            .map(|s| s.as_str())
+            .unwrap_or("?")
     }
 
     pub fn name_id(&self, name: &str) -> Option<u32> {
@@ -189,11 +201,17 @@ impl Registry {
     }
 
     pub fn type_of_class(&self, class_id: u32) -> u32 {
-        self.classes.get(class_id as usize).map(|c| c.type_id).unwrap_or(u32::MAX)
+        self.classes
+            .get(class_id as usize)
+            .map(|c| c.type_id)
+            .unwrap_or(u32::MAX)
     }
 
     pub fn class_name(&self, class_id: u32) -> &str {
-        self.classes.get(class_id as usize).map(|c| c.name.as_str()).unwrap_or("?")
+        self.classes
+            .get(class_id as usize)
+            .map(|c| c.name.as_str())
+            .unwrap_or("?")
     }
 
     pub fn class_by_type(&self, type_id: u32) -> Option<u32> {
@@ -248,7 +266,11 @@ impl Registry {
         let did = self.intern_type(desc);
         let cls = &mut self.classes[class_id as usize];
         let slot = cls.instance_fields.len() as u32;
-        cls.instance_fields.push(InstField { name: nid, desc: did, slot });
+        cls.instance_fields.push(InstField {
+            name: nid,
+            desc: did,
+            slot,
+        });
     }
 
     pub fn add_shim_static(&mut self, class_id: u32, name: &str, desc: &str, value: Value) {
@@ -325,7 +347,11 @@ impl Registry {
                 ret: shorty_ret(&mshorty),
                 is_static,
                 is_abstract: false,
-                target: Target::Native { class: class_id, name: nid, shorty: sid },
+                target: Target::Native {
+                    class: class_id,
+                    name: nid,
+                    shorty: sid,
+                },
                 code: None,
             };
             let gidx = self.methods.len() as u32;
@@ -477,7 +503,11 @@ impl Registry {
             let nid = self.intern_name(dex.string(fd.name_idx).unwrap_or("?"));
             let did = self.intern_type(dex.type_name(fd.type_idx as u32).unwrap_or("?"));
             let slot = layout.len() as u32;
-            layout.push(InstField { name: nid, desc: did, slot });
+            layout.push(InstField {
+                name: nid,
+                desc: did,
+                slot,
+            });
         }
 
         let mut statics: Vec<StaticField> = Vec::new();
@@ -487,8 +517,17 @@ impl Registry {
             let tdesc = dex.type_name(fd.type_idx as u32).unwrap_or("?").to_string();
             let did = self.intern_type(&tdesc);
             let pk = PrimKind::from_descriptor(&tdesc);
-            let value = if pk.is_wide() { Value::L(0) } else { zero_for(pk) };
-            statics.push(StaticField { name: nid, desc: did, value, is_enum_const: false });
+            let value = if pk.is_wide() {
+                Value::L(0)
+            } else {
+                zero_for(pk)
+            };
+            statics.push(StaticField {
+                name: nid,
+                desc: did,
+                value,
+                is_enum_const: false,
+            });
         }
 
         let mut dmap: HashMap<(u32, u32), u32> = HashMap::new();
@@ -514,7 +553,10 @@ impl Registry {
                     params.push(if wide { 2 } else { 1 });
                 }
                 let ret = {
-                    let rd = dex.type_name(proto.return_type_idx).unwrap_or("?").to_string();
+                    let rd = dex
+                        .type_name(proto.return_type_idx)
+                        .unwrap_or("?")
+                        .to_string();
                     if rd == "J" || rd == "D" {
                         2
                     } else if rd == "V" {
@@ -527,9 +569,22 @@ impl Registry {
                 let is_native = em.access_flags & ACC_NATIVE != 0;
                 let is_abstract = em.access_flags & ACC_ABSTRACT != 0;
                 let (target, code) = if is_native {
-                    (Target::Native { class: id, name: nid, shorty: sid }, None)
+                    (
+                        Target::Native {
+                            class: id,
+                            name: nid,
+                            shorty: sid,
+                        },
+                        None,
+                    )
                 } else if is_abstract {
-                    (Target::Dex { dex: dex_id, method_idx: midx }, None)
+                    (
+                        Target::Dex {
+                            dex: dex_id,
+                            method_idx: midx,
+                        },
+                        None,
+                    )
                 } else {
                     let ci = em.code.as_ref().ok_or_else(|| {
                         VmFault::Vm(format!(
@@ -537,9 +592,16 @@ impl Registry {
                             self.name_str(nid)
                         ))
                     })?;
-                    let mc = decode_method(&dex, self, ci, &shorty)
-                        .map_err(|e| VmFault::Vm(format!("decode {desc}.{:?}: {}", self.name_str(nid), e.0)))?;
-                    (Target::Dex { dex: dex_id, method_idx: midx }, Some(Arc::new(mc)))
+                    let mc = decode_method(&dex, self, ci, &shorty).map_err(|e| {
+                        VmFault::Vm(format!("decode {desc}.{:?}: {}", self.name_str(nid), e.0))
+                    })?;
+                    (
+                        Target::Dex {
+                            dex: dex_id,
+                            method_idx: midx,
+                        },
+                        Some(Arc::new(mc)),
+                    )
                 };
                 let slots = params.iter().sum::<u8>() as u32;
                 let entry = MethodEntry {
@@ -589,8 +651,10 @@ impl Registry {
                 imap.insert(ic, m);
             }
         }
-        let defaults: Vec<((u32, u32), u32)> =
-            imap.values().flat_map(|m| m.iter().map(|(k, &v)| (*k, v))).collect();
+        let defaults: Vec<((u32, u32), u32)> = imap
+            .values()
+            .flat_map(|m| m.iter().map(|(k, &v)| (*k, v)))
+            .collect();
         for (k, v) in defaults {
             vmap.entry(k).or_insert(v);
         }
@@ -627,12 +691,18 @@ impl Registry {
             .to_string();
         let tid = self.intern_type(&cls_desc);
         let cid = self.ensure_class(tid)?;
-        let name = self.dexes[dex as usize].string(mids.name_idx).unwrap_or("?").to_string();
+        let name = self.dexes[dex as usize]
+            .string(mids.name_idx)
+            .unwrap_or("?")
+            .to_string();
         let nid = self.intern_name(&name);
         let proto = &self.dexes[dex as usize].protos[mids.proto_idx as usize];
         let mut slots = 0u32;
         for &pt in &proto.params {
-            let pd = self.dexes[dex as usize].type_name(pt).unwrap_or("?").to_string();
+            let pd = self.dexes[dex as usize]
+                .type_name(pt)
+                .unwrap_or("?")
+                .to_string();
             slots += if pd == "J" || pd == "D" { 2 } else { 1 };
         }
         let mut cur = Some(cid);
@@ -682,7 +752,10 @@ impl Registry {
             if inst.is_none() {
                 for f in &cls.instance_fields {
                     if f.name == name && f.desc == desc {
-                        inst = Some(FieldTarget::Instance { class_id: c, slot: f.slot });
+                        inst = Some(FieldTarget::Instance {
+                            class_id: c,
+                            slot: f.slot,
+                        });
                         break;
                     }
                 }
@@ -690,7 +763,10 @@ impl Registry {
             if stat.is_none() {
                 for (i, s) in cls.statics.iter().enumerate() {
                     if s.name == name && s.desc == desc {
-                        stat = Some(FieldTarget::Static { class_id: c, index: i as u32 });
+                        stat = Some(FieldTarget::Static {
+                            class_id: c,
+                            index: i as u32,
+                        });
                         break;
                     }
                 }
@@ -736,7 +812,9 @@ impl Registry {
             return true;
         }
         let cls = &self.classes[iface as usize];
-        cls.interfaces.iter().any(|&i| self.iface_extends(i, of_type))
+        cls.interfaces
+            .iter()
+            .any(|&i| self.iface_extends(i, of_type))
     }
 
     pub fn is_abstract_class(&self, class_id: u32) -> bool {
@@ -782,14 +860,25 @@ impl Registry {
             .enumerate()
             .map(|(i, t)| (t.clone(), i as u32))
             .collect();
-        self.name_map =
-            self.names.iter().enumerate().map(|(i, t)| (t.clone(), i as u32)).collect();
-        self.shorty_map =
-            self.shorties.iter().enumerate().map(|(i, t)| (t.clone(), i as u32)).collect();
-        self.string_map =
-            self.strings.iter().enumerate().map(|(i, t)| (t.clone(), i as u32)).collect();
-        self.class_by_type_map =
-            self.classes.iter().map(|c| (c.type_id, c.id)).collect();
+        self.name_map = self
+            .names
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.clone(), i as u32))
+            .collect();
+        self.shorty_map = self
+            .shorties
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.clone(), i as u32))
+            .collect();
+        self.string_map = self
+            .strings
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.clone(), i as u32))
+            .collect();
+        self.class_by_type_map = self.classes.iter().map(|c| (c.type_id, c.id)).collect();
         self.direct_cache.clear();
         self.field_cache.clear();
     }
