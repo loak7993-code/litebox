@@ -1,0 +1,7 @@
+target
+.git
+.github
+examples/smoke/build
+*.apk
+*.png
+.DS_Store

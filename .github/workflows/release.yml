@@ -1,0 +1,53 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package binary and checksum
+        run: |
+          set -euo pipefail
+          TARGET="x86_64-unknown-linux-gnu"
+          ASSET="litebox-${TARGET}.tar.gz"
+          tar -czf "$ASSET" -C target/release litebox
+          sha256sum "$ASSET" > "${ASSET}.sha256"
+          cp scripts/install.sh install.sh
+          ls -lh "$ASSET" "${ASSET}.sha256"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" litebox-x86_64-unknown-linux-gnu.tar.gz \
+              litebox-x86_64-unknown-linux-gnu.tar.gz.sha256 install.sh --clobber
+          else
+            gh release create "$TAG" \
+              litebox-x86_64-unknown-linux-gnu.tar.gz \
+              litebox-x86_64-unknown-linux-gnu.tar.gz.sha256 \
+              install.sh \
+              --title "LiteBox ${TAG}" \
+              --generate-notes
+          fi
