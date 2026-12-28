@@ -1,4 +1,12 @@
-# LiteBox
+<p align="center">
+  <img src="assets/branding/icon-256.png" alt="LiteBox icon" width="128" height="128">
+</p>
+
+<h1 align="center">LiteBox</h1>
+
+<p align="center">
+  <img src="assets/branding/social-preview.png" alt="LiteBox: headless Android app runtime for AI agents" width="720">
+</p>
 
 A lightweight Android app runtime written in Rust with zero dependencies. It
 runs real Android APKs headless so AI agents can install, launch, drive, pause,

@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1220"/>
+      <stop offset="0.55" stop-color="#141A3A"/>
+      <stop offset="1" stop-color="#2A1B5E"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.22" cy="0.82" r="0.7">
+      <stop offset="0" stop-color="#34D399" stop-opacity="0.42"/>
+      <stop offset="0.55" stop-color="#34D399" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#34D399" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mint" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6EE7B7"/>
+      <stop offset="1" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="violet" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#A78BFA"/>
+      <stop offset="1" stop-color="#6D28D9"/>
+    </linearGradient>
+    <linearGradient id="box" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DDE3F0"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- app icon plate -->
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#glow)"/>
+  <rect x="6" y="6" width="500" height="500" rx="108" fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="4"/>
+
+  <!-- antennae -->
+  <g stroke="url(#mint)" stroke-width="16" stroke-linecap="round" fill="none">
+    <path d="M196 196 L168 150"/>
+    <path d="M316 196 L344 150"/>
+  </g>
+  <circle cx="166" cy="146" r="15" fill="#6EE7B7"/>
+  <circle cx="346" cy="146" r="15" fill="#6EE7B7"/>
+
+  <!-- droid head peeking out of the box -->
+  <g filter="url(#shadow)">
+    <path d="M160 300 V248 a96 96 0 0 1 192 0 V300 Z" fill="url(#mint)"/>
+  </g>
+  <circle cx="212" cy="258" r="17" fill="#0B1220"/>
+  <circle cx="300" cy="258" r="17" fill="#0B1220"/>
+  <circle cx="217" cy="252" r="5" fill="#6EE7B7"/>
+
+  <!-- box lid rim -->
+  <rect x="108" y="292" width="296" height="54" rx="26" fill="url(#violet)"/>
+  <rect x="108" y="292" width="296" height="54" rx="26" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="4"/>
+
+  <!-- box front -->
+  <g filter="url(#shadow)">
+    <rect x="132" y="322" width="248" height="132" rx="28" fill="url(#box)"/>
+  </g>
+  <!-- lightning bolt for "lite / fast" -->
+  <path d="M274 342 L226 402 H258 L248 444 L300 382 H268 Z" fill="#6D28D9" stroke="#6D28D9" stroke-width="8" stroke-linejoin="round"/>
+</svg>
